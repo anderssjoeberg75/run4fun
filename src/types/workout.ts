@@ -1,0 +1,83 @@
+export type ActivityType = 'run' | 'walk' | 'cycle' | 'trail';
+
+export interface GeoPoint {
+  latitude: number;
+  longitude: number;
+  altitude?: number | null;
+  accuracy?: number | null;
+  speed?: number | null; // m/s
+  timestamp: number; // Unix ms
+}
+
+export interface KilometerSplit {
+  kilometer: number; // 1, 2, 3...
+  durationSeconds: number;
+  paceSecondsPerKm: number;
+}
+
+export interface Workout {
+  id: string;
+  title: string;
+  activityType: ActivityType;
+  startedAt: string; // ISO 8601
+  endedAt: string; // ISO 8601
+  durationSeconds: number;
+  distanceMeters: number;
+  avgPaceSecondsPerKm: number | null; // null if distance === 0
+  avgSpeedKmh: number;
+  caloriesEstimate: number;
+  elevationGainMeters: number;
+  route: GeoPoint[];
+  splits: KilometerSplit[];
+  notes?: string;
+  syncedAt?: string | null;
+}
+
+export interface WebhookEndpoint {
+  id: string;
+  name: string;
+  url: string;
+  secret?: string;
+  enabled: boolean;
+  events: IntegrationEventType[];
+}
+
+export type IntegrationEventType = 'workout.completed' | 'workout.deleted' | 'ping';
+
+export interface IntegrationConfig {
+  restApiBaseUrl: string;
+  restApiKey: string;
+  autoSyncOnComplete: boolean;
+  webhooks: WebhookEndpoint[];
+}
+
+export interface IntegrationDeliveryLog {
+  id: string;
+  timestamp: string;
+  targetName: string;
+  targetUrl: string;
+  event: IntegrationEventType;
+  statusCode: number | null;
+  success: boolean;
+  message: string;
+  workoutId?: string;
+}
+
+export interface IntegrationEventEnvelope<T = unknown> {
+  id: string;
+  event: IntegrationEventType;
+  source: 'run4fun';
+  version: '1.0';
+  timestamp: string;
+  data: T;
+}
+
+export const ACTIVITY_META: Record<
+  ActivityType,
+  { label: string; icon: string; color: string; met: number }
+> = {
+  run: { label: 'Löpning', icon: 'walk-outline', color: '#22C55E', met: 9.8 },
+  trail: { label: 'Trail', icon: 'trail-sign-outline', color: '#F59E0B', met: 10.5 },
+  walk: { label: 'Promenad', icon: 'footsteps-outline', color: '#38BDF8', met: 3.8 },
+  cycle: { label: 'Cykling', icon: 'bicycle-outline', color: '#A855F7', met: 7.5 },
+};
