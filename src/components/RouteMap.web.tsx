@@ -1,6 +1,5 @@
-import React from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Line, Polyline } from 'react-native-svg';
 import { GeoPoint } from '../types/workout';
 import { colors } from '../theme';
 
@@ -12,123 +11,231 @@ interface RouteMapProps {
   height?: number;
 }
 
+const DEFAULT_CENTER: [number, number] = [59.3293, 18.0686]; // Stockholm
+
+// Helper to ensure Leaflet CSS and JS are loaded in the browser
+function ensureLeafletLoaded(): Promise<any> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Window not available'));
+  }
+
+  const win = window as any;
+  if (win.L) {
+    return Promise.resolve(win.L);
+  }
+
+  return new Promise((resolve, reject) => {
+    // Add CSS if not present
+    if (!document.getElementById('leaflet-css')) {
+      const link = document.createElement('link');
+      link.id = 'leaflet-css';
+      link.rel = 'stylesheet';
+      link.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+      document.head.appendChild(link);
+    }
+
+    // Add Script if not present
+    const existingScript = document.getElementById('leaflet-js') as HTMLScriptElement | null;
+    if (existingScript) {
+      existingScript.addEventListener('load', () => resolve((window as any).L));
+      existingScript.addEventListener('error', (err) => reject(err));
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.id = 'leaflet-js';
+    script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+    script.async = true;
+    script.onload = () => resolve((window as any).L);
+    script.onerror = (err) => reject(err);
+    document.head.appendChild(script);
+  });
+}
+
 /**
- * Web fallback for RouteMap (since react-native-maps is native-only).
- * Renders a crisp dark GPS radar canvas with the live/recorded route polyline.
+ * Interactive Web RouteMap using OpenStreetMap & Leaflet with dark street tiles.
  */
 export function RouteMap({
   route,
   currentLocation,
+  followUser = false,
   strokeColor = colors.primary,
   height = 280,
 }: RouteMapProps) {
-  const width = 360;
-  const pad = 28;
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapInstanceRef = useRef<any>(null);
+  const polylineRef = useRef<any>(null);
+  const startMarkerRef = useRef<any>(null);
+  const currentMarkerRef = useRef<any>(null);
 
-  const allPoints = currentLocation ? [...route, currentLocation] : route;
+  const [mapReady, setMapReady] = useState(false);
+  const mapElementId = useId();
 
-  let polylineStr = '';
-  let startPt: { x: number; y: number } | null = null;
-  let endPt: { x: number; y: number } | null = null;
+  // Initialize Leaflet map
+  useEffect(() => {
+    let isCancelled = false;
 
-  if (allPoints.length > 0) {
-    let minLat = Infinity;
-    let maxLat = -Infinity;
-    let minLon = Infinity;
-    let maxLon = -Infinity;
+    ensureLeafletLoaded()
+      .then((L) => {
+        if (isCancelled || !containerRef.current) return;
 
-    for (const p of allPoints) {
-      if (p.latitude < minLat) minLat = p.latitude;
-      if (p.latitude > maxLat) maxLat = p.latitude;
-      if (p.longitude < minLon) minLon = p.longitude;
-      if (p.longitude > maxLon) maxLon = p.longitude;
-    }
+        // Clean up previous instance if any
+        if (mapInstanceRef.current) {
+          mapInstanceRef.current.remove();
+          mapInstanceRef.current = null;
+        }
 
-    const latSpan = Math.max(maxLat - minLat, 0.0005);
-    const lonSpan = Math.max(maxLon - minLon, 0.0005);
+        const initialLat = currentLocation?.latitude ?? (route[0]?.latitude || DEFAULT_CENTER[0]);
+        const initialLng = currentLocation?.longitude ?? (route[0]?.longitude || DEFAULT_CENTER[1]);
 
-    const project = (p: GeoPoint) => {
-      const x = pad + ((p.longitude - minLon) / lonSpan) * (width - pad * 2);
-      const y = height - pad - ((p.latitude - minLat) / latSpan) * (height - pad * 2);
-      return { x, y };
+        const map = L.map(containerRef.current, {
+          center: [initialLat, initialLng],
+          zoom: 15,
+          zoomControl: false,
+          attributionControl: false,
+        });
+
+        // Map tiles: Public OpenStreetMap with dark street styling, fallback to Esri
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 19,
+          subdomains: ['a', 'b', 'c'],
+          className: 'r4f-dark-tiles',
+        }).addTo(map);
+
+        // Inject dark filter style for OpenStreetMap tiles
+        if (!document.getElementById('r4f-map-styles')) {
+          const style = document.createElement('style');
+          style.id = 'r4f-map-styles';
+          style.innerHTML = `
+            .r4f-dark-tiles {
+              filter: brightness(0.7) invert(1) contrast(2.5) hue-rotate(190deg) saturate(0.4) !important;
+            }
+            .leaflet-container {
+              background: #0F172A !important;
+            }
+          `;
+          document.head.appendChild(style);
+        }
+
+        // Add subtle zoom control at bottom right
+        L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+        mapInstanceRef.current = map;
+        setMapReady(true);
+
+        // Invalidate size once rendered in DOM
+        setTimeout(() => {
+          if (!isCancelled && mapInstanceRef.current) {
+            mapInstanceRef.current.invalidateSize();
+          }
+        }, 150);
+      })
+      .catch((err) => {
+        console.warn('Could not load Leaflet map:', err);
+      });
+
+    return () => {
+      isCancelled = true;
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.remove();
+        mapInstanceRef.current = null;
+      }
     };
+    // Initialize map container once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-    const projected = route.map(project);
-    polylineStr = projected.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-    if (projected.length > 0) {
-      startPt = projected[0];
-      endPt = projected[projected.length - 1];
-    } else if (currentLocation) {
-      endPt = project(currentLocation);
+  // Update polyline and markers when route or currentLocation changes
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const win = typeof window !== 'undefined' ? (window as any) : null;
+    const L = win?.L;
+
+    if (!map || !L || !mapReady) return;
+
+    const latlngs: [number, number][] = route.map((pt) => [pt.latitude, pt.longitude]);
+
+    // 1. Update / Create Polyline
+    if (polylineRef.current) {
+      polylineRef.current.setLatLngs(latlngs);
+      polylineRef.current.setStyle({ color: strokeColor });
+    } else if (latlngs.length >= 2) {
+      polylineRef.current = L.polyline(latlngs, {
+        color: strokeColor,
+        weight: 5,
+        opacity: 0.9,
+        lineCap: 'round',
+        lineJoin: 'round',
+      }).addTo(map);
     }
-  }
+
+    // 2. Start Marker
+    if (latlngs.length > 0) {
+      const startCoord = latlngs[0];
+      if (!startMarkerRef.current) {
+        const startIcon = L.divIcon({
+          className: 'r4f-start-marker',
+          html: `<div style="background-color: ${colors.primary}; width: 14px; height: 14px; border-radius: 50%; border: 3px solid #FFFFFF; box-shadow: 0 0 10px ${colors.primary};"></div>`,
+          iconSize: [14, 14],
+          iconAnchor: [7, 7],
+        });
+        startMarkerRef.current = L.marker(startCoord, { icon: startIcon }).addTo(map);
+      } else {
+        startMarkerRef.current.setLatLng(startCoord);
+      }
+    }
+
+    // 3. Current / User Location Marker
+    if (currentLocation) {
+      const currentCoord: [number, number] = [currentLocation.latitude, currentLocation.longitude];
+      if (!currentMarkerRef.current) {
+        const curIcon = L.divIcon({
+          className: 'r4f-cur-marker',
+          html: `<div style="background-color: ${colors.accent}; width: 16px; height: 16px; border-radius: 50%; border: 3px solid #FFFFFF; box-shadow: 0 0 12px ${colors.accent};"></div>`,
+          iconSize: [16, 16],
+          iconAnchor: [8, 8],
+        });
+        currentMarkerRef.current = L.marker(currentCoord, { icon: curIcon }).addTo(map);
+      } else {
+        currentMarkerRef.current.setLatLng(currentCoord);
+      }
+
+      if (followUser) {
+        map.panTo(currentCoord, { animate: true, duration: 0.5 });
+      }
+    }
+
+    // 4. If not following user and we have points, fit route to view
+    if (!followUser && latlngs.length >= 2) {
+      const bounds = L.latLngBounds(latlngs);
+      map.fitBounds(bounds, { padding: [30, 30], maxZoom: 17 });
+    }
+  }, [route, currentLocation, followUser, strokeColor, mapReady]);
 
   return (
     <View style={[styles.container, { height }]}>
-      <Svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`}>
-        {/* Subtle map grid */}
-        {[0.25, 0.5, 0.75].map((ratio) => (
-          <React.Fragment key={ratio}>
-            <Line
-              x1={0}
-              y1={height * ratio}
-              x2={width}
-              y2={height * ratio}
-              stroke={colors.border}
-              strokeWidth={1}
-              strokeDasharray="4,4"
-            />
-            <Line
-              x1={width * ratio}
-              y1={0}
-              x2={width * ratio}
-              y2={height}
-              stroke={colors.border}
-              strokeWidth={1}
-              strokeDasharray="4,4"
-            />
-          </React.Fragment>
-        ))}
+      {/* Real Interactive Leaflet Map Div */}
+      <div
+        id={mapElementId}
+        ref={containerRef}
+        style={{
+          width: '100%',
+          height: '100%',
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          backgroundColor: '#0F172A',
+        }}
+      />
 
-        {polylineStr.length > 0 && (
-          <Polyline
-            points={polylineStr}
-            fill="none"
-            stroke={strokeColor}
-            strokeWidth={4}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        )}
-
-        {startPt && (
-          <Circle
-            cx={startPt.x}
-            cy={startPt.y}
-            r={6}
-            fill={colors.primary}
-            stroke={colors.bg}
-            strokeWidth={2}
-          />
-        )}
-
-        {endPt && (
-          <Circle
-            cx={endPt.x}
-            cy={endPt.y}
-            r={7}
-            fill={colors.accent}
-            stroke={colors.bg}
-            strokeWidth={2}
-          />
-        )}
-      </Svg>
-
+      {/* Coordinate & Status Badge */}
       <View style={styles.badge}>
         <Text style={styles.badgeText}>
           {currentLocation
             ? `${currentLocation.latitude.toFixed(4)}, ${currentLocation.longitude.toFixed(4)}`
-            : 'Väntar på GPS-signal…'}
+            : route.length > 0
+              ? `${route[route.length - 1].latitude.toFixed(4)}, ${route[route.length - 1].longitude.toFixed(4)}`
+              : 'Väntar på GPS-signal…'}
         </Text>
       </View>
     </View>
@@ -143,23 +250,25 @@ const styles = StyleSheet.create({
     backgroundColor: '#0F172A',
     borderWidth: 1,
     borderColor: colors.border,
-    justifyContent: 'center',
-    alignItems: 'center',
+    position: 'relative',
   },
   badge: {
     position: 'absolute',
-    bottom: 10,
-    left: 10,
-    backgroundColor: 'rgba(11, 15, 23, 0.85)',
+    bottom: 12,
+    left: 12,
+    backgroundColor: 'rgba(15, 23, 42, 0.85)',
     paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: 'rgba(255, 255, 255, 0.1)',
+    zIndex: 1000,
+    pointerEvents: 'none',
   },
   badgeText: {
-    color: colors.textMuted,
+    color: colors.textDim,
     fontSize: 11,
-    fontVariant: ['tabular-nums'],
+    fontFamily: 'monospace',
+    fontWeight: '600',
   },
 });
