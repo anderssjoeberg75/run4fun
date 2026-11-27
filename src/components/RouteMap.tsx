@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import MapView, { Marker, Polyline, Region } from 'react-native-maps';
+import { Ionicons } from '@expo/vector-icons';
 import { GeoPoint } from '../types/workout';
 import { colors } from '../theme';
 
@@ -36,7 +37,7 @@ export function RouteMap({
   useEffect(() => {
     if (!mapRef.current) return;
 
-    if (followUser && currentLocation) {
+    if ((followUser || coordinates.length === 0) && currentLocation) {
       mapRef.current.animateToRegion(
         {
           latitude: currentLocation.latitude,
@@ -53,6 +54,20 @@ export function RouteMap({
       });
     }
   }, [coordinates, currentLocation, followUser]);
+
+  const handleCenterOnLocation = () => {
+    if (mapRef.current && currentLocation) {
+      mapRef.current.animateToRegion(
+        {
+          latitude: currentLocation.latitude,
+          longitude: currentLocation.longitude,
+          latitudeDelta: 0.006,
+          longitudeDelta: 0.006,
+        },
+        350
+      );
+    }
+  };
 
   const initialRegion: Region = currentLocation
     ? {
@@ -100,7 +115,7 @@ export function RouteMap({
             pinColor={colors.danger}
           />
         )}
-        {followUser && currentLocation && (
+        {currentLocation && (
           <Marker
             coordinate={{
               latitude: currentLocation.latitude,
@@ -111,6 +126,17 @@ export function RouteMap({
           />
         )}
       </MapView>
+
+      {/* Locate button */}
+      {currentLocation && (
+        <Pressable
+          style={styles.locateBtn}
+          onPress={handleCenterOnLocation}
+          accessibilityLabel="Centrera på min position"
+        >
+          <Ionicons name="locate" size={20} color={colors.accent} />
+        </Pressable>
+      )}
     </View>
   );
 }
@@ -123,5 +149,20 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
+    position: 'relative',
+  },
+  locateBtn: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(15, 23, 42, 0.9)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+    zIndex: 1000,
   },
 });

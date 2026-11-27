@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { GeoPoint } from '../types/workout';
 import { colors } from '../theme';
 
@@ -200,7 +201,8 @@ export function RouteMap({
         currentMarkerRef.current.setLatLng(currentCoord);
       }
 
-      if (followUser) {
+      // Always follow user if followUser is true OR if we haven't started recording a route yet
+      if (followUser || latlngs.length === 0) {
         map.panTo(currentCoord, { animate: true, duration: 0.5 });
       }
     }
@@ -211,6 +213,15 @@ export function RouteMap({
       map.fitBounds(bounds, { padding: [30, 30], maxZoom: 17 });
     }
   }, [route, currentLocation, followUser, strokeColor, mapReady]);
+
+  const handleCenterOnLocation = () => {
+    const map = mapInstanceRef.current;
+    if (map && currentLocation) {
+      map.setView([currentLocation.latitude, currentLocation.longitude], 16, {
+        animate: true,
+      });
+    }
+  };
 
   return (
     <View style={[styles.container, { height }]}>
@@ -227,6 +238,17 @@ export function RouteMap({
           backgroundColor: '#0F172A',
         }}
       />
+
+      {/* Re-center / Locate Button */}
+      {currentLocation && (
+        <Pressable
+          style={styles.locateBtn}
+          onPress={handleCenterOnLocation}
+          accessibilityLabel="Centrera på min position"
+        >
+          <Ionicons name="locate" size={20} color={colors.accent} />
+        </Pressable>
+      )}
 
       {/* Coordinate & Status Badge */}
       <View style={styles.badge}>
@@ -264,6 +286,20 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.1)',
     zIndex: 1000,
     pointerEvents: 'none',
+  },
+  locateBtn: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(15, 23, 42, 0.9)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.15)',
+    zIndex: 1000,
   },
   badgeText: {
     color: colors.textDim,
