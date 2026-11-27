@@ -18,12 +18,12 @@ import { WorkoutDetailModal } from './src/components/WorkoutDetailModal';
 
 type TabKey = 'track' | 'history' | 'stats' | 'integrations';
 
-const TABS: Array<{
+const TABS: {
   key: TabKey;
   label: string;
   icon: keyof typeof Ionicons.glyphMap;
   activeIcon: keyof typeof Ionicons.glyphMap;
-}> = [
+}[] = [
   { key: 'track', label: 'Spåra', icon: 'navigate-outline', activeIcon: 'navigate' },
   { key: 'history', label: 'Historik', icon: 'list-outline', activeIcon: 'list' },
   { key: 'stats', label: 'Statistik', icon: 'bar-chart-outline', activeIcon: 'bar-chart' },

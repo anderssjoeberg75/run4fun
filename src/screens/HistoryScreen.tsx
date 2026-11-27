@@ -18,7 +18,7 @@ interface HistoryScreenProps {
   onSeedDemo: () => Promise<void>;
 }
 
-const FILTERS: Array<{ key: 'all' | ActivityType; label: string }> = [
+const FILTERS: { key: 'all' | ActivityType; label: string }[] = [
   { key: 'all', label: 'Alla' },
   { key: 'run', label: 'Löpning' },
   { key: 'trail', label: 'Trail' },

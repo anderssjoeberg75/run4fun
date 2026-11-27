@@ -47,7 +47,7 @@ export function RoutePreviewSvg({
 
   // Downsample for fast rendering on long routes
   const step = Math.max(1, Math.floor(route.length / 60));
-  const pts: Array<{ x: number; y: number }> = [];
+  const pts: { x: number; y: number }[] = [];
   for (let i = 0; i < route.length; i += step) {
     const p = route[i];
     pts.push({

@@ -78,8 +78,10 @@ export function useLocationTracker(): TrackerState {
   // Grab initial position once for map centering when not simulating
   useEffect(() => {
     if (simulationMode) {
-      setCurrentLocation((prev) => prev ?? generateSimulatedPoint(0, Date.now()));
-      return;
+      const timer = setTimeout(() => {
+        setCurrentLocation((prev) => prev ?? generateSimulatedPoint(0, Date.now()));
+      }, 0);
+      return () => clearTimeout(timer);
     }
 
     let cancelled = false;

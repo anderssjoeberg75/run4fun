@@ -43,7 +43,20 @@ export function IntegrationsScreen() {
   };
 
   useEffect(() => {
-    refresh();
+    let cancelled = false;
+    (async () => {
+      const [loadedConfig, loadedLogs] = await Promise.all([
+        loadIntegrationConfig(),
+        loadIntegrationLogs(),
+      ]);
+      if (!cancelled) {
+        setConfig(loadedConfig);
+        setLogs(loadedLogs);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const persistConfig = async (next: IntegrationConfig) => {

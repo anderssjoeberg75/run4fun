@@ -75,14 +75,14 @@ export const localWorkoutRepository: WorkoutRepository = {
     const now = Date.now();
     const dayMs = 24 * 60 * 60 * 1000;
 
-    const specs: Array<{
+    const specs: {
       id: string;
       title: string;
       activityType: Workout['activityType'];
       daysAgo: number;
       steps: number;
       stepSeconds: number;
-    }> = [
+    }[] = [
       {
         id: 'demo-run-1',
         title: 'Morgonrunda Djurgården',

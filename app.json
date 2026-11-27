@@ -34,7 +34,8 @@
         {
           "locationWhenInUsePermission": "Run4fun behöver GPS-åtkomst för att mäta rutt, distans och tempo."
         }
-      ]
+      ],
+      "expo-font"
     ]
   }
 }

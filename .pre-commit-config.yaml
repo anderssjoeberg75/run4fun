@@ -1,0 +1,29 @@
+# Run4fun pre-commit configuration
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: check-added-large-files
+        args: ['--maxkb=1000']
+      - id: check-yaml
+      - id: check-json
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+
+  - repo: local
+    hooks:
+      - id: npm-typecheck
+        name: TypeScript typecheck
+        entry: npm run typecheck
+        language: system
+        pass_filenames: false
+      - id: npm-lint
+        name: ESLint (Expo)
+        entry: npm run lint
+        language: system
+        pass_filenames: false
+      - id: npm-test
+        name: Unit tests
+        entry: npm test
+        language: system
+        pass_filenames: false

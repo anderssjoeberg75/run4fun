@@ -1,41 +1,44 @@
 This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
 
-## Expo has changed — do not trust your training data
+## graphify
 
-Expo ships breaking changes every SDK release. APIs you remember are likely renamed, moved, or removed. Before writing any code that touches an Expo, EAS, or React Native API:
+This project can have a local knowledge graph at `graphify-out/` with god nodes, community structure, and cross-file relationships.
 
-1. Read the major version of the `expo` package in `package.json`.
-2. Fetch the matching versioned docs: `https://docs.expo.dev/versions/v<major>.0.0/`
-3. For anything else, fetch https://docs.expo.dev/llms.txt — an index of all Expo docs with corrections to common LLM misconceptions. Follow its links to the specific page you need; never answer from memory.
+When the user types `/graphify`, use the installed graphify skill or instructions before doing anything else.
 
-## Commands
+Rules:
+- `graphify-out/` is generated locally and is not in the repository (.gitignore). When it is missing, run `graphify update .` first if you want the graph.
+- For codebase questions, first run `graphify query "<question>"` when `graphify-out/graph.json` exists. Use `graphify path "<A>" "<B>"` for relationships and `graphify explain "<concept>"` for focused concepts.
+- If `graphify-out/wiki/index.md` exists, use it for broad navigation instead of raw source browsing.
+- Read `graphify-out/GRAPH_REPORT.md` only for broad architecture review or when query/path/explain do not surface enough context.
+- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
 
-Use `bunx` instead of `npx` if the project uses bun (`bun.lock` present).
+## Quality Gates & Verification (Samma som HealthChat)
 
-```bash
-npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
-npx expo start              # start the dev server
-npx expo lint               # lint
-npx tsc --noEmit            # typecheck
-npx expo-doctor             # diagnose dependency and config issues
-npx expo install --fix      # fix incompatible package versions
-```
+När kodändringar görs i Run4fun ska följande alltid köras och vara grönt:
+1. `npm test` — Kör enhetstester
+2. `npm run typecheck` — TypeScript typkontroll (`tsc --noEmit`)
+3. `npm run lint` — Expo ESLint
+4. `npx expo-doctor` — Diagnostik av beroenden och Expo SDK-kompatibilitet
 
-Run lint and typecheck before declaring any task done.
+CI på GitHub Actions (`.github/workflows/ci.yml`) är den auktoritativa kontrollen på varje PR och push.
 
-## Navigation & Routing
+## Expo Rules
 
-- Use **Expo Router** for all navigation. Routes live in `src/app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `src/app/`.
-- Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
-- Docs: https://docs.expo.dev/router/introduction.md
+- Read the major version of the `expo` package in `package.json`.
+- Fetch the matching versioned docs: `https://docs.expo.dev/versions/v<major>.0.0/`
+- Always use `npx expo install <package>` instead of `npm add` — resolves SDK-compatible versions.
+- If `ios/` and `android/` directories do not exist, they are generated (CNG). Never edit native directories manually.
+- Prefer recommended Expo modules over third-party libraries.
 
-## Building with EAS
+## Git Workflow
 
-Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
-Docs: https://docs.expo.dev/eas/index.md
+- Remote repository: https://github.com/anderssjoeberg75/run4fun (branch `main`).
+- Kontrollera `git status` och hämta med `git pull --rebase origin main`.
+- Skapa tydliga commits med Conventional Commits (`feat:`, `fix:`, `refactor:`, `test:`, `chore:`).
+- Pusha till `origin main`.
+- Inga hårdkodade hemligheter eller tokens får någonsin checkas in.
 
-## Rules
+## OmniRoute Integration
 
-- If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
-- Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
-- Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
+- För alla LLM- eller AI-relaterade funktioner, använd OmniRoute på `http://192.168.107.15:20128/v1`.

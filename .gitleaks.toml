@@ -1,0 +1,19 @@
+# Gitleaks configuration for Run4fun
+title = "Run4fun Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "hardcoded-bearer-token"
+description = "Hardcoded bearer token or API key"
+regex = '''(?i)(?:apiKey|api_key|token|bearer|secret)\s*[:=]\s*["'][A-Za-z0-9_\-\.]{16,}["']'''
+
+[allowlist]
+description = "Allowlisted test files and documentation"
+paths = [
+    '''src/.*\.test\.ts$''',
+    '''\.env\.example$''',
+    '''README\.md$''',
+    '''package-lock\.json$''',
+]

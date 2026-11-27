@@ -52,7 +52,7 @@ export function RouteMap({
         animated: false,
       });
     }
-  }, [coordinates.length, currentLocation?.latitude, currentLocation?.longitude, followUser]);
+  }, [coordinates, currentLocation, followUser]);
 
   const initialRegion: Region = currentLocation
     ? {
