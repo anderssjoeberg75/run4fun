@@ -95,8 +95,8 @@ export const ACTIVITY_META: Record<
   ActivityType,
   { label: string; icon: string; color: string; met: number }
 > = {
-  run: { label: 'Löpning', icon: 'walk-outline', color: '#22C55E', met: 9.8 },
-  trail: { label: 'Trail', icon: 'trail-sign-outline', color: '#F59E0B', met: 10.5 },
-  walk: { label: 'Promenad', icon: 'footsteps-outline', color: '#38BDF8', met: 3.8 },
-  cycle: { label: 'Cykling', icon: 'bicycle-outline', color: '#A855F7', met: 7.5 },
+  run: { label: 'Löpning', icon: 'walk-outline', color: '#3B82F6', met: 9.8 },
+  trail: { label: 'Trail', icon: 'trail-sign-outline', color: '#10B981', met: 10.5 },
+  walk: { label: 'Promenad', icon: 'footsteps-outline', color: '#2DD4BF', met: 3.8 },
+  cycle: { label: 'Cykling', icon: 'bicycle-outline', color: '#A78BFA', met: 7.5 },
 };

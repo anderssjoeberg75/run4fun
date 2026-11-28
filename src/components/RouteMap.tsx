@@ -105,7 +105,7 @@ export function RouteMap({
           <Marker
             coordinate={coordinates[0]}
             title="Start"
-            pinColor={colors.primary}
+            pinColor={colors.emerald}
           />
         )}
         {!followUser && coordinates.length > 1 && (
@@ -122,7 +122,7 @@ export function RouteMap({
               longitude: currentLocation.longitude,
             }}
             title="Din position"
-            pinColor={colors.accent}
+            pinColor={colors.teal}
           />
         )}
       </MapView>
@@ -134,7 +134,7 @@ export function RouteMap({
           onPress={handleCenterOnLocation}
           accessibilityLabel="Centrera på min position"
         >
-          <Ionicons name="locate" size={20} color={colors.accent} />
+          <Ionicons name="locate" size={20} color={colors.teal} />
         </Pressable>
       )}
     </View>
@@ -146,7 +146,7 @@ const styles = StyleSheet.create({
     width: '100%',
     borderRadius: 16,
     overflow: 'hidden',
-    backgroundColor: colors.surface,
+    backgroundColor: colors.bg,
     borderWidth: 1,
     borderColor: colors.border,
     position: 'relative',
@@ -158,7 +158,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: 'rgba(15, 23, 42, 0.9)',
+    backgroundColor: 'rgba(19, 26, 34, 0.9)',
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,

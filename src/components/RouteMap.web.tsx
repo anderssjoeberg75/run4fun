@@ -112,7 +112,7 @@ export function RouteMap({
               filter: brightness(0.7) invert(1) contrast(2.5) hue-rotate(190deg) saturate(0.4) !important;
             }
             .leaflet-container {
-              background: #0F172A !important;
+              background: ${colors.bg} !important;
             }
           `;
           document.head.appendChild(style);
@@ -176,7 +176,7 @@ export function RouteMap({
       if (!startMarkerRef.current) {
         const startIcon = L.divIcon({
           className: 'r4f-start-marker',
-          html: `<div style="background-color: ${colors.primary}; width: 14px; height: 14px; border-radius: 50%; border: 3px solid #FFFFFF; box-shadow: 0 0 10px ${colors.primary};"></div>`,
+          html: `<div style="background-color: ${colors.emerald}; width: 14px; height: 14px; border-radius: 50%; border: 3px solid #FFFFFF; box-shadow: 0 0 10px ${colors.emerald};"></div>`,
           iconSize: [14, 14],
           iconAnchor: [7, 7],
         });
@@ -192,7 +192,7 @@ export function RouteMap({
       if (!currentMarkerRef.current) {
         const curIcon = L.divIcon({
           className: 'r4f-cur-marker',
-          html: `<div style="background-color: ${colors.accent}; width: 16px; height: 16px; border-radius: 50%; border: 3px solid #FFFFFF; box-shadow: 0 0 12px ${colors.accent};"></div>`,
+          html: `<div style="background-color: ${colors.teal}; width: 16px; height: 16px; border-radius: 50%; border: 3px solid #FFFFFF; box-shadow: 0 0 12px ${colors.teal};"></div>`,
           iconSize: [16, 16],
           iconAnchor: [8, 8],
         });
@@ -235,7 +235,7 @@ export function RouteMap({
           position: 'absolute',
           top: 0,
           left: 0,
-          backgroundColor: '#0F172A',
+          backgroundColor: colors.bg,
         }}
       />
 
@@ -246,7 +246,7 @@ export function RouteMap({
           onPress={handleCenterOnLocation}
           accessibilityLabel="Centrera på min position"
         >
-          <Ionicons name="locate" size={20} color={colors.accent} />
+          <Ionicons name="locate" size={20} color={colors.teal} />
         </Pressable>
       )}
 
@@ -269,7 +269,7 @@ const styles = StyleSheet.create({
     width: '100%',
     borderRadius: 16,
     overflow: 'hidden',
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.bg,
     borderWidth: 1,
     borderColor: colors.border,
     position: 'relative',
@@ -278,7 +278,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 12,
     left: 12,
-    backgroundColor: 'rgba(15, 23, 42, 0.85)',
+    backgroundColor: 'rgba(19, 26, 34, 0.85)',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 8,

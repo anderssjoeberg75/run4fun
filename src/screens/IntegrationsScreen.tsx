@@ -276,13 +276,13 @@ export function IntegrationsScreen() {
                 <View
                   style={[
                     styles.statusDotSmall,
-                    { backgroundColor: isConnected ? '#10B981' : colors.textDim },
+                    { backgroundColor: isConnected ? colors.teal : colors.textDim },
                   ]}
                 />
                 <Text
                   style={[
                     styles.statusBadgeText,
-                    { color: isConnected ? '#10B981' : colors.textDim },
+                    { color: isConnected ? colors.teal : colors.textDim },
                   ]}
                 >
                   {isConnected ? 'Ansluten' : 'Ej ansluten'}
@@ -886,9 +886,9 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   statusBadgeConnected: {
-    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    backgroundColor: 'rgba(45, 212, 191, 0.12)',
     borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.3)',
+    borderColor: 'rgba(45, 212, 191, 0.3)',
   },
   statusBadgeDisconnected: {
     backgroundColor: 'rgba(255, 255, 255, 0.05)',
@@ -1014,7 +1014,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   verifyBtn: {
-    backgroundColor: '#1E293B',
+    backgroundColor: colors.surfaceElevated,
     borderWidth: 1,
     borderColor: colors.border,
   },

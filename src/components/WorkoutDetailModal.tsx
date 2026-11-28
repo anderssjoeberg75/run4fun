@@ -173,7 +173,7 @@ export function WorkoutDetailModal({
               onPress={handleSync}
               disabled={syncing}
             >
-              <Ionicons name="cloud-upload-outline" size={18} color={colors.bg} />
+              <Ionicons name="cloud-upload-outline" size={18} color={colors.primaryInk} />
               <Text style={styles.primaryBtnText}>
                 {syncing
                   ? 'Skickar…'
@@ -327,7 +327,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
   },
   primaryBtnText: {
-    color: colors.bg,
+    color: colors.primaryInk,
     fontWeight: '800',
     fontSize: 15,
   },

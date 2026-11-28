@@ -46,7 +46,7 @@ export function HistoryScreen({
           <Text style={styles.subtitle}>{workouts.length} sparade pass</Text>
         </View>
         <Pressable style={styles.demoBtn} onPress={onSeedDemo}>
-          <Ionicons name="sparkles-outline" size={16} color={colors.accent} />
+          <Ionicons name="sparkles-outline" size={16} color={colors.teal} />
           <Text style={styles.demoBtnText}>Exempelpass</Text>
         </Pressable>
       </View>
@@ -106,7 +106,7 @@ export function HistoryScreen({
                       </View>
                     )}
                     {item.syncedAt && (
-                      <Ionicons name="cloud-done-outline" size={16} color={colors.primary} />
+                      <Ionicons name="cloud-done-outline" size={16} color={colors.teal} />
                     )}
                   </View>
                 </View>

@@ -159,7 +159,7 @@ export function TrackScreen({ onWorkoutComplete }: TrackScreenProps) {
             style={[styles.mainBtn, { backgroundColor: activeMeta.color }]}
             onPress={tracker.start}
           >
-            <Ionicons name="play" size={24} color={colors.bg} />
+            <Ionicons name="play" size={24} color={colors.primaryInk} />
             <Text style={styles.mainBtnText}>Starta {activeMeta.label}</Text>
           </Pressable>
         )}
@@ -170,15 +170,15 @@ export function TrackScreen({ onWorkoutComplete }: TrackScreenProps) {
               style={[styles.mainBtn, { backgroundColor: colors.warning, flex: 1 }]}
               onPress={tracker.pause}
             >
-              <Ionicons name="pause" size={22} color={colors.bg} />
+              <Ionicons name="pause" size={22} color={colors.primaryInk} />
               <Text style={styles.mainBtnText}>Pausa</Text>
             </Pressable>
             <Pressable
               style={[styles.mainBtn, { backgroundColor: colors.danger, flex: 1 }]}
               onPress={handleFinish}
             >
-              <Ionicons name="stop" size={22} color={colors.text} />
-              <Text style={[styles.mainBtnText, { color: colors.text }]}>Avsluta</Text>
+              <Ionicons name="stop" size={22} color={colors.primaryInk} />
+              <Text style={[styles.mainBtnText, { color: colors.primaryInk }]}>Avsluta</Text>
             </Pressable>
           </>
         )}
@@ -195,14 +195,14 @@ export function TrackScreen({ onWorkoutComplete }: TrackScreenProps) {
               style={[styles.mainBtn, { backgroundColor: colors.primary, flex: 1 }]}
               onPress={tracker.resume}
             >
-              <Ionicons name="play" size={22} color={colors.bg} />
+              <Ionicons name="play" size={22} color={colors.primaryInk} />
               <Text style={styles.mainBtnText}>Fortsätt</Text>
             </Pressable>
             <Pressable
-              style={[styles.mainBtn, { backgroundColor: colors.accent, flex: 1 }]}
+              style={[styles.mainBtn, { backgroundColor: colors.teal, flex: 1 }]}
               onPress={handleFinish}
             >
-              <Ionicons name="checkmark" size={22} color={colors.bg} />
+              <Ionicons name="checkmark" size={22} color={colors.primaryInk} />
               <Text style={styles.mainBtnText}>Spara</Text>
             </Pressable>
           </>
@@ -339,7 +339,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
   },
   mainBtnText: {
-    color: colors.bg,
+    color: colors.primaryInk,
     fontSize: 16,
     fontWeight: '800',
   },
