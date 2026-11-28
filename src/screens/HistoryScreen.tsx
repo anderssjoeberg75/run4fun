@@ -98,9 +98,17 @@ export function HistoryScreen({
                   <Text style={styles.cardTitle} numberOfLines={1}>
                     {item.title}
                   </Text>
-                  {item.syncedAt && (
-                    <Ionicons name="cloud-done-outline" size={16} color={colors.primary} />
-                  )}
+                  <View style={styles.badgeRow}>
+                    {item.stravaSyncedAt && (
+                      <View style={styles.stravaMiniBadge}>
+                        <Ionicons name="flame" size={12} color="#FFFFFF" />
+                        <Text style={styles.stravaMiniText}>Strava</Text>
+                      </View>
+                    )}
+                    {item.syncedAt && (
+                      <Ionicons name="cloud-done-outline" size={16} color={colors.primary} />
+                    )}
+                  </View>
                 </View>
                 <Text style={styles.cardDate}>
                   {meta.label} • {dateStr}
@@ -211,6 +219,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 8,
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  stravaMiniBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: '#FC4C02',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  stravaMiniText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
   },
   cardTitle: {
     color: colors.text,

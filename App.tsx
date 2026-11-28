@@ -10,6 +10,7 @@ import {
   localWorkoutRepository,
 } from './src/storage/workoutRepository';
 import { dispatchWorkoutEvent } from './src/services/integrations';
+import { uploadWorkoutToStrava } from './src/services/strava';
 import { TrackScreen } from './src/screens/TrackScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
 import { StatsScreen } from './src/screens/StatsScreen';
@@ -53,16 +54,32 @@ export default function App() {
     await localWorkoutRepository.save(workout);
     await reloadWorkouts();
 
-    // Auto-dispatch to REST API & webhooks if enabled
+    let currentWorkout = workout;
     const config = await loadIntegrationConfig();
+
+    // Auto-dispatch to REST API & webhooks if enabled
     if (config.autoSyncOnComplete) {
-      const result = await dispatchWorkoutEvent('workout.completed', workout, config);
+      const result = await dispatchWorkoutEvent('workout.completed', currentWorkout, config);
       if (result.anySuccess) {
-        const synced: Workout = { ...workout, syncedAt: new Date().toISOString() };
-        await localWorkoutRepository.update(synced);
-        await reloadWorkouts();
+        currentWorkout = { ...currentWorkout, syncedAt: new Date().toISOString() };
+        await localWorkoutRepository.update(currentWorkout);
       }
     }
+
+    // Auto-sync to Strava if enabled
+    if (config.strava?.enabled && config.strava?.autoSync && config.strava?.accessToken) {
+      const stravaRes = await uploadWorkoutToStrava(currentWorkout, config.strava);
+      if (stravaRes.success) {
+        currentWorkout = {
+          ...currentWorkout,
+          stravaSyncedAt: new Date().toISOString(),
+          stravaActivityId: stravaRes.activityId || stravaRes.uploadId,
+        };
+        await localWorkoutRepository.update(currentWorkout);
+      }
+    }
+
+    await reloadWorkouts();
   }, [reloadWorkouts]);
 
   const handleSyncWorkoutNow = useCallback(
@@ -75,6 +92,31 @@ export default function App() {
         await reloadWorkouts();
       }
       return result.anySuccess;
+    },
+    [reloadWorkouts]
+  );
+
+  const handleSyncStravaNow = useCallback(
+    async (workout: Workout): Promise<{ success: boolean; message: string }> => {
+      const config = await loadIntegrationConfig();
+      if (!config.strava?.enabled || !config.strava?.accessToken) {
+        return {
+          success: false,
+          message: 'Strava är inte aktiverat. Konfigurera din token under fliken Integrationer.',
+        };
+      }
+      const res = await uploadWorkoutToStrava(workout, config.strava);
+      if (res.success) {
+        const synced: Workout = {
+          ...workout,
+          stravaSyncedAt: new Date().toISOString(),
+          stravaActivityId: res.activityId || res.uploadId,
+        };
+        await localWorkoutRepository.update(synced);
+        setSelectedWorkout(synced);
+        await reloadWorkouts();
+      }
+      return res;
     },
     [reloadWorkouts]
   );
@@ -146,6 +188,7 @@ export default function App() {
           onClose={() => setSelectedWorkout(null)}
           onDelete={handleDeleteWorkout}
           onSyncNow={handleSyncWorkoutNow}
+          onSyncStrava={handleSyncStravaNow}
         />
       </SafeAreaView>
     </SafeAreaProvider>

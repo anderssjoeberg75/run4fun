@@ -25,6 +25,7 @@ interface WorkoutDetailModalProps {
   onClose: () => void;
   onDelete: (id: string) => void;
   onSyncNow: (workout: Workout) => Promise<boolean>;
+  onSyncStrava?: (workout: Workout) => Promise<{ success: boolean; message: string }>;
 }
 
 export function WorkoutDetailModal({
@@ -32,8 +33,10 @@ export function WorkoutDetailModal({
   onClose,
   onDelete,
   onSyncNow,
+  onSyncStrava,
 }: WorkoutDetailModalProps) {
   const [syncing, setSyncing] = useState(false);
+  const [stravaSyncing, setStravaSyncing] = useState(false);
 
   if (!workout) return null;
 
@@ -70,6 +73,20 @@ export function WorkoutDetailModal({
       );
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleStravaSync = async () => {
+    if (!onSyncStrava) return;
+    setStravaSyncing(true);
+    try {
+      const res = await onSyncStrava(workout);
+      Alert.alert(
+        res.success ? 'Uppladdad till Strava! 🏃‍♂️' : 'Strava-fel',
+        res.message
+      );
+    } finally {
+      setStravaSyncing(false);
     }
   };
 
@@ -134,6 +151,23 @@ export function WorkoutDetailModal({
           )}
 
           <View style={styles.actions}>
+            {onSyncStrava && (
+              <Pressable
+                style={[styles.actionBtn, styles.stravaBtn]}
+                onPress={handleStravaSync}
+                disabled={stravaSyncing}
+              >
+                <Ionicons name="flame" size={18} color="#FFFFFF" />
+                <Text style={styles.stravaBtnText}>
+                  {stravaSyncing
+                    ? 'Skickar till Strava…'
+                    : workout.stravaSyncedAt
+                      ? 'Skickat till Strava ✓'
+                      : 'Ladda upp till Strava'}
+                </Text>
+              </Pressable>
+            )}
+
             <Pressable
               style={[styles.actionBtn, styles.primaryBtn]}
               onPress={handleSync}
@@ -294,6 +328,14 @@ const styles = StyleSheet.create({
   },
   primaryBtnText: {
     color: colors.bg,
+    fontWeight: '800',
+    fontSize: 15,
+  },
+  stravaBtn: {
+    backgroundColor: '#FC4C02',
+  },
+  stravaBtnText: {
+    color: '#FFFFFF',
     fontWeight: '800',
     fontSize: 15,
   },

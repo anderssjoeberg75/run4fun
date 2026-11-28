@@ -2,6 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   IntegrationConfig,
   IntegrationDeliveryLog,
+  StravaConfig,
   Workout,
 } from '../types/workout';
 import {
@@ -20,11 +21,23 @@ const KEYS = {
   INTEGRATION_LOGS: '@run4fun/integration_logs_v1',
 };
 
+export const DEFAULT_STRAVA_CONFIG: StravaConfig = {
+  enabled: false,
+  accessToken: '',
+  refreshToken: '',
+  clientId: '',
+  clientSecret: '',
+  athleteName: '',
+  athleteId: undefined,
+  autoSync: false,
+};
+
 export const DEFAULT_INTEGRATION_CONFIG: IntegrationConfig = {
   restApiBaseUrl: '',
   restApiKey: '',
   autoSyncOnComplete: true,
   webhooks: [],
+  strava: DEFAULT_STRAVA_CONFIG,
 };
 
 /**
@@ -158,7 +171,15 @@ export async function loadIntegrationConfig(): Promise<IntegrationConfig> {
   const raw = await AsyncStorage.getItem(KEYS.INTEGRATION_CONFIG);
   if (!raw) return DEFAULT_INTEGRATION_CONFIG;
   try {
-    return { ...DEFAULT_INTEGRATION_CONFIG, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw) as Partial<IntegrationConfig>;
+    return {
+      ...DEFAULT_INTEGRATION_CONFIG,
+      ...parsed,
+      strava: {
+        ...DEFAULT_STRAVA_CONFIG,
+        ...(parsed.strava || {}),
+      },
+    };
   } catch {
     return DEFAULT_INTEGRATION_CONFIG;
   }

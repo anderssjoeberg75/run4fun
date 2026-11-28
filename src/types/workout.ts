@@ -31,6 +31,8 @@ export interface Workout {
   splits: KilometerSplit[];
   notes?: string;
   syncedAt?: string | null;
+  stravaActivityId?: number | string | null;
+  stravaSyncedAt?: string | null;
 }
 
 export interface WebhookEndpoint {
@@ -42,13 +44,30 @@ export interface WebhookEndpoint {
   events: IntegrationEventType[];
 }
 
-export type IntegrationEventType = 'workout.completed' | 'workout.deleted' | 'ping';
+export type IntegrationEventType =
+  | 'workout.completed'
+  | 'workout.deleted'
+  | 'ping'
+  | 'strava.upload'
+  | 'strava.test';
+
+export interface StravaConfig {
+  enabled: boolean;
+  accessToken: string;
+  refreshToken?: string;
+  clientId?: string;
+  clientSecret?: string;
+  athleteName?: string;
+  athleteId?: number;
+  autoSync: boolean;
+}
 
 export interface IntegrationConfig {
   restApiBaseUrl: string;
   restApiKey: string;
   autoSyncOnComplete: boolean;
   webhooks: WebhookEndpoint[];
+  strava?: StravaConfig;
 }
 
 export interface IntegrationDeliveryLog {
