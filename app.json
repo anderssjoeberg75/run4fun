@@ -2,6 +2,7 @@
   "expo": {
     "name": "Run4fun",
     "slug": "run4fun",
+    "scheme": "run4fun",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -35,7 +36,8 @@
           "locationWhenInUsePermission": "Run4fun behöver GPS-åtkomst för att mäta rutt, distans och tempo."
         }
       ],
-      "expo-font"
+      "expo-font",
+      "expo-web-browser"
     ]
   }
 }

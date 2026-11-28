@@ -10,6 +10,8 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as WebBrowser from 'expo-web-browser';
+import * as AuthSession from 'expo-auth-session';
 import {
   IntegrationConfig,
   IntegrationDeliveryLog,
@@ -25,7 +27,13 @@ import {
   saveIntegrationConfig,
 } from '../storage/workoutRepository';
 import { sendTestPing } from '../services/integrations';
-import { testStravaConnection } from '../services/strava';
+import {
+  exchangeStravaAuthCode,
+  getStravaAuthorizeUrl,
+  testStravaConnection,
+} from '../services/strava';
+
+WebBrowser.maybeCompleteAuthSession();
 
 export function IntegrationsScreen() {
   const [config, setConfig] = useState<IntegrationConfig>(DEFAULT_INTEGRATION_CONFIG);
@@ -34,6 +42,7 @@ export function IntegrationsScreen() {
   const [newHookUrl, setNewHookUrl] = useState('');
   const [newHookSecret, setNewHookSecret] = useState('');
   const [testingId, setTestingId] = useState<string | null>(null);
+  const [showAdvancedStrava, setShowAdvancedStrava] = useState(false);
 
   const refresh = async () => {
     const [loadedConfig, loadedLogs] = await Promise.all([
@@ -131,6 +140,64 @@ export function IntegrationsScreen() {
     }
   };
 
+  const handleConnectWithStravaOAuth = async () => {
+    const stravaConfig = config.strava || DEFAULT_STRAVA_CONFIG;
+    setTestingId('strava_oauth');
+    try {
+      const redirectUri = AuthSession.makeRedirectUri({ scheme: 'run4fun' });
+      const clientId = stravaConfig.clientId?.trim() || '';
+
+      if (!clientId) {
+        // If no custom Client ID is configured yet, open prompt to paste token or expand settings
+        setShowAdvancedStrava(true);
+        Alert.alert(
+          'Anslut till Strava',
+          'För att koppla ihop Run4fun med Strava, klistra in din Strava-token nedan eller ange din Strava Client ID & Secret.'
+        );
+        return;
+      }
+
+      const authUrl = getStravaAuthorizeUrl(clientId, redirectUri);
+      const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUri);
+
+      if (result.type === 'success' && result.url) {
+        const parsed = new URL(result.url);
+        const code = parsed.searchParams.get('code');
+        if (code && stravaConfig.clientSecret?.trim()) {
+          const exchangeRes = await exchangeStravaAuthCode(
+            code,
+            clientId,
+            stravaConfig.clientSecret.trim()
+          );
+          if (exchangeRes.success && exchangeRes.accessToken) {
+            const athleteName = exchangeRes.athlete
+              ? `${exchangeRes.athlete.firstname || ''} ${exchangeRes.athlete.lastname || ''}`.trim()
+              : undefined;
+            await persistConfig({
+              ...config,
+              strava: {
+                ...stravaConfig,
+                enabled: true,
+                autoSync: true,
+                accessToken: exchangeRes.accessToken,
+                refreshToken: exchangeRes.refreshToken,
+                athleteName,
+                athleteId: exchangeRes.athlete?.id,
+              },
+            });
+            await refresh();
+            Alert.alert('Strava ansluten! 🎉', `Välkommen, ${athleteName || 'löpare'}!`);
+            return;
+          }
+        }
+      }
+    } catch (err: unknown) {
+      console.warn('Strava OAuth session error:', err);
+    } finally {
+      setTestingId(null);
+    }
+  };
+
   const handleTestStrava = async () => {
     const stravaConfig = config.strava || DEFAULT_STRAVA_CONFIG;
     if (!stravaConfig.accessToken.trim()) {
@@ -180,6 +247,8 @@ export function IntegrationsScreen() {
       {/* Strava section */}
       {(() => {
         const stravaConfig = config.strava || DEFAULT_STRAVA_CONFIG;
+        const isConnected = Boolean(stravaConfig.accessToken.trim());
+
         return (
           <View style={[styles.card, styles.stravaCard]}>
             <View style={styles.rowBetween}>
@@ -188,39 +257,108 @@ export function IntegrationsScreen() {
                   <Ionicons name="flame" size={20} color="#FFFFFF" />
                 </View>
                 <View>
-                  <Text style={styles.stravaTitle}>Strava</Text>
-                  <Text style={styles.stravaStatus}>
-                    {stravaConfig.athleteName
-                      ? `Ansluten som ${stravaConfig.athleteName}`
-                      : stravaConfig.enabled
-                        ? 'Aktiverad (inte testad)'
-                        : 'Ej ansluten'}
-                  </Text>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                    <Text style={styles.stravaTitle}>Strava</Text>
+                    <View style={styles.partnerBadge}>
+                      <Text style={styles.partnerBadgeText}>PARTNER</Text>
+                    </View>
+                  </View>
+                  <Text style={styles.stravaSubtitle}>Synkronisera träningspass automatiskt</Text>
                 </View>
               </View>
-              <Switch
-                value={stravaConfig.enabled}
-                onValueChange={(v) =>
-                  persistConfig({
-                    ...config,
-                    strava: { ...stravaConfig, enabled: v },
-                  })
-                }
-                trackColor={{ false: colors.border, true: '#FC4C02' }}
-                thumbColor={stravaConfig.enabled ? '#FFFFFF' : colors.textMuted}
-              />
+
+              <View
+                style={[
+                  styles.statusBadge,
+                  isConnected ? styles.statusBadgeConnected : styles.statusBadgeDisconnected,
+                ]}
+              >
+                <View
+                  style={[
+                    styles.statusDotSmall,
+                    { backgroundColor: isConnected ? '#10B981' : colors.textDim },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.statusBadgeText,
+                    { color: isConnected ? '#10B981' : colors.textDim },
+                  ]}
+                >
+                  {isConnected ? 'Ansluten' : 'Ej ansluten'}
+                </Text>
+              </View>
             </View>
 
             <Text style={styles.helperText}>
-              Ladda upp dina träningspass direkt till Strava med fullständig GPS-rutt, kilometertider och höjdmeter via GPX.
+              Anslut ditt Strava-konto för att sömlöst skicka dina löp- och cykelpass med GPS-spår, tider och höjdmeter direkt till Strava-flödet precis som i Runkeeper.
             </Text>
 
-            {stravaConfig.enabled && (
-              <View style={styles.stravaSettings}>
-                <View style={[styles.rowBetween, { marginVertical: 8 }]}>
+            {!isConnected ? (
+              <View style={styles.stravaDisconnectedBox}>
+                <Pressable
+                  style={styles.connectStravaBtn}
+                  onPress={handleConnectWithStravaOAuth}
+                  disabled={testingId === 'strava_oauth'}
+                >
+                  <Ionicons name="flame" size={20} color="#FFFFFF" />
+                  <Text style={styles.connectStravaBtnText}>
+                    {testingId === 'strava_oauth' ? 'Ansluter till Strava…' : 'Koppla till Strava'}
+                  </Text>
+                </Pressable>
+
+                <Pressable
+                  style={styles.toggleAdvancedBtn}
+                  onPress={() => setShowAdvancedStrava((prev) => !prev)}
+                >
+                  <Ionicons
+                    name={showAdvancedStrava ? 'chevron-up-outline' : 'settings-outline'}
+                    size={14}
+                    color={colors.textMuted}
+                  />
+                  <Text style={styles.toggleAdvancedText}>
+                    {showAdvancedStrava
+                      ? 'Dölj avancerade inställningar'
+                      : 'Koppla med token eller egna API-nycklar'}
+                  </Text>
+                </Pressable>
+              </View>
+            ) : (
+              <View style={styles.stravaConnectedBox}>
+                {/* Athlete Profile Card */}
+                <View style={styles.athleteCard}>
+                  <View style={styles.athleteAvatarCircle}>
+                    <Text style={styles.athleteAvatarText}>
+                      {(stravaConfig.athleteName || 'Löpare')
+                        .split(' ')
+                        .map((s) => s[0])
+                        .join('')
+                        .toUpperCase()
+                        .slice(0, 2)}
+                    </Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.athleteName}>
+                      {stravaConfig.athleteName || 'Strava-idrottare'}
+                    </Text>
+                    <Text style={styles.athleteMeta}>
+                      {stravaConfig.athleteId
+                        ? `Idrottar-ID: ${stravaConfig.athleteId}`
+                        : 'Aktiv anslutning'}
+                    </Text>
+                  </View>
+                  <Pressable style={styles.disconnectPill} onPress={handleDisconnectStrava}>
+                    <Text style={styles.disconnectPillText}>Koppla från</Text>
+                  </Pressable>
+                </View>
+
+                {/* Settings rows */}
+                <View style={styles.preferenceRow}>
                   <View style={{ flex: 1, paddingRight: 10 }}>
-                    <Text style={styles.stravaOptionLabel}>Synka automatiskt till Strava</Text>
-                    <Text style={styles.stravaOptionHelper}>Ladda upp direkt när ett pass avslutas</Text>
+                    <Text style={styles.stravaOptionLabel}>Synkronisera automatiskt</Text>
+                    <Text style={styles.stravaOptionHelper}>
+                      Ladda upp dina pass till Strava direkt när du slutför dem
+                    </Text>
                   </View>
                   <Switch
                     value={stravaConfig.autoSync}
@@ -235,10 +373,43 @@ export function IntegrationsScreen() {
                   />
                 </View>
 
+                <View style={styles.connectedActionsRow}>
+                  <Pressable
+                    style={[styles.actionBtnSmall, styles.verifyBtn]}
+                    onPress={handleTestStrava}
+                    disabled={testingId === 'strava'}
+                  >
+                    <Ionicons name="checkmark-circle-outline" size={16} color="#FFFFFF" />
+                    <Text style={styles.verifyBtnText}>
+                      {testingId === 'strava' ? 'Verifierar…' : 'Testa anslutning'}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    style={styles.toggleAdvancedBtn}
+                    onPress={() => setShowAdvancedStrava((prev) => !prev)}
+                  >
+                    <Ionicons
+                      name={showAdvancedStrava ? 'chevron-up-outline' : 'construct-outline'}
+                      size={14}
+                      color={colors.textMuted}
+                    />
+                    <Text style={styles.toggleAdvancedText}>
+                      {showAdvancedStrava ? 'Dölj API-inställningar' : 'API & Token'}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+
+            {showAdvancedStrava && (
+              <View style={styles.advancedStravaBox}>
+                <Text style={styles.advancedSectionTitle}>Avancerad konfiguration</Text>
+
                 <Text style={styles.inputLabel}>Strava Personal Access Token</Text>
                 <TextInput
                   style={styles.input}
-                  placeholder="Klistra in din Strava Access Token (activity:write)"
+                  placeholder="Klistra in Access Token (activity:write)"
                   placeholderTextColor={colors.textDim}
                   autoCapitalize="none"
                   autoCorrect={false}
@@ -247,39 +418,71 @@ export function IntegrationsScreen() {
                   onChangeText={(text) =>
                     persistConfig({
                       ...config,
-                      strava: { ...stravaConfig, accessToken: text },
+                      strava: {
+                        ...stravaConfig,
+                        accessToken: text,
+                        enabled: Boolean(text.trim()),
+                      },
+                    })
+                  }
+                />
+
+                <Text style={styles.inputLabel}>Client ID (valfritt för OAuth)</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="T.ex. 123456"
+                  placeholderTextColor={colors.textDim}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  value={stravaConfig.clientId || ''}
+                  onChangeText={(text) =>
+                    persistConfig({
+                      ...config,
+                      strava: { ...stravaConfig, clientId: text },
+                    })
+                  }
+                />
+
+                <Text style={styles.inputLabel}>Client Secret (valfritt för OAuth)</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Strava Client Secret"
+                  placeholderTextColor={colors.textDim}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  secureTextEntry
+                  value={stravaConfig.clientSecret || ''}
+                  onChangeText={(text) =>
+                    persistConfig({
+                      ...config,
+                      strava: { ...stravaConfig, clientSecret: text },
                     })
                   }
                 />
 
                 <Text style={styles.stravaHint}>
                   💡 Skapa gratis en API-applikation på{' '}
-                  <Text style={{ color: '#FC4C02', fontWeight: 'bold' }}>strava.com/settings/api</Text> och
-                  kopiera din &quot;Your Access Token&quot;.
+                  <Text style={{ color: '#FC4C02', fontWeight: 'bold' }}>strava.com/settings/api</Text>{' '}
+                  med Authorization Callback Domain{' '}
+                  <Text style={{ color: colors.text, fontWeight: 'bold' }}>localhost</Text>.
                 </Text>
 
-                <View style={styles.stravaBtnsRow}>
+                {!isConnected && Boolean(stravaConfig.accessToken.trim()) && (
                   <Pressable
-                    style={[styles.actionBtnSmall, styles.stravaActionBtn]}
+                    style={[
+                      styles.actionBtnSmall,
+                      styles.stravaActionBtn,
+                      { alignSelf: 'flex-start', marginTop: 8 },
+                    ]}
                     onPress={handleTestStrava}
                     disabled={testingId === 'strava'}
                   >
-                    <Ionicons name="cloud-upload-outline" size={16} color="#FFFFFF" />
+                    <Ionicons name="key-outline" size={16} color="#FFFFFF" />
                     <Text style={styles.stravaActionBtnText}>
-                      {testingId === 'strava' ? 'Testar…' : 'Testa anslutning & Hämta profil'}
+                      {testingId === 'strava' ? 'Ansluter…' : 'Anslut med angiven Token'}
                     </Text>
                   </Pressable>
-
-                  {Boolean(stravaConfig.accessToken) && (
-                    <Pressable
-                      style={[styles.actionBtnSmall, styles.disconnectBtn]}
-                      onPress={handleDisconnectStrava}
-                    >
-                      <Ionicons name="close-circle-outline" size={16} color={colors.danger} />
-                      <Text style={styles.disconnectBtnText}>Koppla från</Text>
-                    </Pressable>
-                  )}
-                </View>
+                )}
               </View>
             )}
           </View>
@@ -644,9 +847,9 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   stravaIconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     backgroundColor: '#FC4C02',
     justifyContent: 'center',
     alignItems: 'center',
@@ -656,17 +859,144 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
   },
-  stravaStatus: {
+  partnerBadge: {
+    backgroundColor: 'rgba(252, 76, 2, 0.15)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+    borderWidth: 1,
+    borderColor: 'rgba(252, 76, 2, 0.4)',
+  },
+  partnerBadgeText: {
     color: '#FC4C02',
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.5,
+  },
+  stravaSubtitle: {
+    color: colors.textMuted,
+    fontSize: 12,
+  },
+  statusBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  statusBadgeConnected: {
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(16, 185, 129, 0.3)',
+  },
+  statusBadgeDisconnected: {
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+  },
+  statusDotSmall: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  statusBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  stravaDisconnectedBox: {
+    marginTop: 14,
+    gap: 10,
+    alignItems: 'center',
+  },
+  connectStravaBtn: {
+    backgroundColor: '#FC4C02',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    width: '100%',
+    paddingVertical: 14,
+    borderRadius: 12,
+    shadowColor: '#FC4C02',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  connectStravaBtnText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '800',
+    letterSpacing: 0.3,
+  },
+  toggleAdvancedBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+  },
+  toggleAdvancedText: {
+    color: colors.textMuted,
+    fontSize: 12,
+    textDecorationLine: 'underline',
+  },
+  stravaConnectedBox: {
+    marginTop: 14,
+    gap: 12,
+  },
+  athleteCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 12,
+    borderRadius: 12,
+  },
+  athleteAvatarCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: '#FC4C02',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  athleteAvatarText: {
+    color: '#FFFFFF',
+    fontWeight: '800',
+    fontSize: 16,
+  },
+  athleteName: {
+    color: colors.text,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  athleteMeta: {
+    color: colors.textMuted,
+    fontSize: 12,
+  },
+  disconnectPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.3)',
+  },
+  disconnectPillText: {
+    color: colors.danger,
     fontSize: 12,
     fontWeight: '600',
   },
-  stravaSettings: {
-    marginTop: 10,
-    gap: 10,
-    paddingTop: 10,
+  preferenceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
     borderTopWidth: 1,
-    borderTopColor: colors.border,
+    borderBottomWidth: 1,
+    borderColor: colors.border,
   },
   stravaOptionLabel: {
     color: colors.text,
@@ -676,6 +1006,35 @@ const styles = StyleSheet.create({
   stravaOptionHelper: {
     color: colors.textMuted,
     fontSize: 12,
+  },
+  connectedActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 4,
+  },
+  verifyBtn: {
+    backgroundColor: '#1E293B',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  verifyBtnText: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  advancedStravaBox: {
+    marginTop: 14,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    gap: 8,
+  },
+  advancedSectionTitle: {
+    color: colors.text,
+    fontSize: 13,
+    fontWeight: '700',
+    marginBottom: 4,
   },
   inputLabel: {
     color: colors.textMuted,
@@ -687,13 +1046,6 @@ const styles = StyleSheet.create({
     color: colors.textDim,
     fontSize: 12,
     lineHeight: 18,
-  },
-  stravaBtnsRow: {
-    flexDirection: 'row',
-    gap: 10,
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    marginTop: 4,
   },
   actionBtnSmall: {
     flexDirection: 'row',
@@ -709,16 +1061,6 @@ const styles = StyleSheet.create({
   stravaActionBtnText: {
     color: '#FFFFFF',
     fontWeight: '700',
-    fontSize: 13,
-  },
-  disconnectBtn: {
-    backgroundColor: 'rgba(239, 68, 68, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(239, 68, 68, 0.3)',
-  },
-  disconnectBtnText: {
-    color: colors.danger,
-    fontWeight: '600',
     fontSize: 13,
   },
 });

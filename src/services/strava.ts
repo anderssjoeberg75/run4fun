@@ -305,3 +305,75 @@ export async function uploadWorkoutToStrava(
     clearTimeout(timer);
   }
 }
+
+/**
+ * Builds the Strava OAuth authorization URL (used in the 1-click connect flow).
+ */
+export function getStravaAuthorizeUrl(clientId: string, redirectUri: string): string {
+  const cleanClientId = clientId.trim() || '12345';
+  const cleanRedirectUri = redirectUri.trim();
+  return (
+    `https://www.strava.com/oauth/mobile/authorize` +
+    `?client_id=${encodeURIComponent(cleanClientId)}` +
+    `&redirect_uri=${encodeURIComponent(cleanRedirectUri)}` +
+    `&response_type=code` +
+    `&approval_prompt=auto` +
+    `&scope=read,activity:write`
+  );
+}
+
+/**
+ * Exchanges the OAuth authorization code returned by Strava for access & refresh tokens.
+ */
+export async function exchangeStravaAuthCode(
+  code: string,
+  clientId: string,
+  clientSecret: string
+): Promise<{
+  success: boolean;
+  accessToken?: string;
+  refreshToken?: string;
+  athlete?: StravaAthlete;
+  message: string;
+}> {
+  if (!code.trim()) {
+    return { success: false, message: 'Ingen auktoriseringskod mottagen från Strava.' };
+  }
+
+  try {
+    const res = await fetch('https://www.strava.com/oauth/token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        client_id: clientId.trim(),
+        client_secret: clientSecret.trim(),
+        code: code.trim(),
+        grant_type: 'authorization_code',
+      }),
+    });
+
+    const data = await res.json().catch(() => null);
+
+    if (res.ok && data?.access_token) {
+      return {
+        success: true,
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+        athlete: data.athlete as StravaAthlete,
+        message: 'Strava-kontot anslöts framgångsrikt!',
+      };
+    }
+
+    const err = data?.message || data?.errors?.[0]?.field || res.statusText || 'Kunde inte växla kod';
+    return {
+      success: false,
+      message: `Kunde inte slutföra Strava-anslutningen: ${err}`,
+    };
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Nätverksfel vid Strava-auktorisering';
+    return { success: false, message: msg };
+  }
+}
