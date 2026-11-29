@@ -13,6 +13,7 @@ import { TrackScreen } from './src/screens/TrackScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
 import { StatsScreen } from './src/screens/StatsScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
+import { ProfileScreen } from './src/screens/ProfileScreen';
 import { WorkoutDetailModal, WorkoutEdits } from './src/components/WorkoutDetailModal';
 import { useLocationTracker } from './src/hooks/useLocationTracker';
 import { useWorkoutFeedback } from './src/hooks/useWorkoutFeedback';
@@ -21,7 +22,7 @@ import { useHeartRateMonitor } from './src/hooks/useHeartRateMonitor';
 import { useCadence } from './src/hooks/useCadence';
 import { PlannedSession } from './src/services/roburforma';
 
-type TabKey = 'track' | 'history' | 'stats' | 'settings';
+type TabKey = 'track' | 'history' | 'stats' | 'profile' | 'settings';
 
 const TABS: {
   key: TabKey;
@@ -32,6 +33,7 @@ const TABS: {
   { key: 'track', label: 'Spåra', icon: 'navigate-outline', activeIcon: 'navigate' },
   { key: 'history', label: 'Historik', icon: 'list-outline', activeIcon: 'list' },
   { key: 'stats', label: 'Statistik', icon: 'bar-chart-outline', activeIcon: 'bar-chart' },
+  { key: 'profile', label: 'Profil', icon: 'person-outline', activeIcon: 'person' },
   { key: 'settings', label: 'Inställningar', icon: 'settings-outline', activeIcon: 'settings' },
 ];
 
@@ -172,6 +174,7 @@ function AppContent() {
             />
           )}
           {activeTab === 'stats' && <StatsScreen workouts={workouts} />}
+          {activeTab === 'profile' && <ProfileScreen />}
           {activeTab === 'settings' && (
             <SettingsScreen
               workouts={workouts}

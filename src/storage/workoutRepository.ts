@@ -305,6 +305,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   haptics: true,
   theme: 'system',
   heartRateDevice: null,
+  age: null,
+  maxHeartRate: null,
+  restingHeartRate: null,
+  roburformaHeartRate: null,
 };
 
 export async function loadSettings(): Promise<AppSettings> {
