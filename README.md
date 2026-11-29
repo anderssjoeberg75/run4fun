@@ -111,8 +111,8 @@ under `Inställningar → RoburformaAI`. Mer behövs inte.
 
 ### Datalagring
 
-- **I telefonen**: Pass, inställningar och profil sparas lokalt i appen. RoburformaAI-nyckeln ligger i telefonens säkra nyckelförråd.
-- **Hos RoburformaAI**: Databasen för RoburformaAI kommer troligen att placeras i **Frankrike** (inom EU), så att data som skickas dit – inloggning, planerade pass, pulszoner och loggade pass – lagras inom EU enligt GDPR.
+- **I telefonen (i dag)**: Pass, inställningar och profil sparas lokalt i appen. RoburformaAI-nyckeln ligger i telefonens säkra nyckelförråd.
+- **Run4funs databas**: När Run4fun får en egen databas (via `WorkoutRepository`-gränssnittet) kommer den troligen att placeras i **Frankrike** (inom EU), så att dina pass och din profil lagras inom EU enligt GDPR.
 
 > Webbversionen (`npm run web`) kan inte nå RoburformaAI eftersom servern inte tillåter anrop från
 > andra webbadresser (CORS). Använd appen på telefonen.
