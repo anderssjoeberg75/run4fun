@@ -22,6 +22,8 @@ import { SettingsScreen } from './src/screens/SettingsScreen';
 import { WorkoutDetailModal, WorkoutEdits } from './src/components/WorkoutDetailModal';
 import { useLocationTracker } from './src/hooks/useLocationTracker';
 import { useWorkoutFeedback } from './src/hooks/useWorkoutFeedback';
+import { usePlannedSessionCoach } from './src/hooks/usePlannedSessionCoach';
+import { PlannedSession } from './src/services/roburforma';
 
 type TabKey = 'track' | 'history' | 'stats' | 'integrations' | 'settings';
 
@@ -64,6 +66,9 @@ function AppContent() {
   // Owned by App (not TrackScreen) so an active workout survives switching tabs.
   const tracker = useLocationTracker({ autoPause: settings.autoPause, weightKg: settings.weightKg });
   useWorkoutFeedback(tracker, settings);
+  // Selected RoburformaAI session; owned here so its step guide survives tab switches.
+  const [plannedSession, setPlannedSession] = useState<PlannedSession | null>(null);
+  usePlannedSessionCoach(tracker, plannedSession, settings);
 
   const reloadWorkouts = useCallback(async () => {
     const loaded = await localWorkoutRepository.getAll();
@@ -196,7 +201,12 @@ function AppContent() {
 
         <View style={styles.content}>
           {activeTab === 'track' && (
-            <TrackScreen tracker={tracker} onWorkoutComplete={handleWorkoutComplete} />
+            <TrackScreen
+              tracker={tracker}
+              onWorkoutComplete={handleWorkoutComplete}
+              plannedSession={plannedSession}
+              onSelectPlannedSession={setPlannedSession}
+            />
           )}
           {activeTab === 'history' && (
             <HistoryScreen

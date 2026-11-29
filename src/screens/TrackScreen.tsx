@@ -16,37 +16,60 @@ import { TrackerState } from '../hooks/useLocationTracker';
 import { RouteMap } from '../components/RouteMap';
 import { formatDuration } from '../utils/geo';
 import { formatDistance, formatPaceForUnit } from '../utils/units';
+import { PlannedSession } from '../services/roburforma';
+import { usePlannedSessions } from '../hooks/usePlannedSessions';
+import { PlannedSessionGuide, PlannedSessionsPanel } from '../components/PlannedSessions';
 
 interface TrackScreenProps {
   tracker: TrackerState;
   onWorkoutComplete: (workout: Workout) => Promise<void>;
+  plannedSession: PlannedSession | null;
+  onSelectPlannedSession: (session: PlannedSession | null) => void;
 }
 
 const ACTIVITIES: ActivityType[] = ['run', 'trail', 'walk', 'cycle'];
 
-export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
+export function TrackScreen({
+  tracker,
+  onWorkoutComplete,
+  plannedSession,
+  onSelectPlannedSession,
+}: TrackScreenProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { units } = useSettings().settings;
   const unitUpper = units.toUpperCase();
   const activeMeta = ACTIVITY_META[tracker.activityType];
+  const planned = usePlannedSessions();
   // Guards against a double tap building and saving the same workout twice.
   const finishingRef = useRef(false);
+
+  const handleSelectPlanned = (session: PlannedSession | null) => {
+    onSelectPlannedSession(session);
+    if (session) tracker.setActivityType(session.activityType);
+  };
 
   const handleFinish = async () => {
     if (finishingRef.current) return;
     finishingRef.current = true;
     try {
-      const workout = tracker.stopAndBuildWorkout();
-      if (!workout) {
+      const built = tracker.stopAndBuildWorkout();
+      if (!built) {
         Alert.alert('För kort pass', 'Spåra i minst några sekunder innan du sparar.');
         return;
       }
+      const workout: Workout = plannedSession
+        ? { ...built, title: plannedSession.title, plannedSessionId: plannedSession.id }
+        : built;
       try {
         await onWorkoutComplete(workout);
       } catch {
         Alert.alert('Kunde inte spara passet', 'Något gick fel när passet skulle sparas. Försök igen.');
         return;
+      }
+      if (plannedSession) {
+        onSelectPlannedSession(null);
+        planned.refresh().catch(() => undefined);
       }
       Alert.alert(
         'Pass sparat!',
@@ -129,6 +152,18 @@ export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
         </View>
       )}
 
+      {tracker.status === 'idle' && (
+        <PlannedSessionsPanel
+          state={planned}
+          selectedId={plannedSession?.id ?? null}
+          onSelect={handleSelectPlanned}
+        />
+      )}
+
+      {tracker.status !== 'idle' && plannedSession && (
+        <PlannedSessionGuide session={plannedSession} elapsedSeconds={tracker.elapsedSeconds} />
+      )}
+
       {tracker.permissionError && (
         <View style={styles.errorBanner}>
           <Ionicons name="warning-outline" size={18} color={colors.warning} />
@@ -190,10 +225,12 @@ export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
             style={[styles.mainBtn, { backgroundColor: activeMeta.color }]}
             onPress={tracker.start}
             accessibilityRole="button"
-            accessibilityLabel={`Starta ${activeMeta.label}`}
+            accessibilityLabel={plannedSession ? `Kör ${plannedSession.title}` : `Starta ${activeMeta.label}`}
           >
             <Ionicons name="play" size={24} color={colors.primaryInk} />
-            <Text style={styles.mainBtnText}>Starta {activeMeta.label}</Text>
+            <Text style={styles.mainBtnText} numberOfLines={1}>
+              {plannedSession ? `Kör ${plannedSession.title}` : `Starta ${activeMeta.label}`}
+            </Text>
           </Pressable>
         )}
 

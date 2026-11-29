@@ -4,6 +4,7 @@ import {
   IntegrationConfig,
   IntegrationDeliveryLog,
   IntegrationEventType,
+  RoburformaConfig,
   StravaConfig,
   Workout,
 } from '../types/workout';
@@ -38,12 +39,20 @@ export const DEFAULT_STRAVA_CONFIG: StravaConfig = {
   autoSync: false,
 };
 
+export const DEFAULT_ROBURFORMA_CONFIG: RoburformaConfig = {
+  enabled: false,
+  baseUrl: 'https://app.roburformaai.app',
+  apiKey: '',
+  autoLog: true,
+};
+
 export const DEFAULT_INTEGRATION_CONFIG: IntegrationConfig = {
   restApiBaseUrl: '',
   restApiKey: '',
   autoSyncOnComplete: true,
   webhooks: [],
   strava: DEFAULT_STRAVA_CONFIG,
+  roburforma: DEFAULT_ROBURFORMA_CONFIG,
 };
 
 // All read-modify-write operations go through one queue so concurrent writers
@@ -233,6 +242,7 @@ interface IntegrationSecrets {
   stravaAccessToken: string;
   stravaRefreshToken: string;
   stravaClientSecret: string;
+  roburformaApiKey?: string;
   webhookSecrets: Record<string, string>;
 }
 
@@ -271,7 +281,12 @@ async function writeSecrets(secrets: IntegrationSecrets): Promise<void> {
 }
 
 function freshDefaultConfig(): IntegrationConfig {
-  return { ...DEFAULT_INTEGRATION_CONFIG, webhooks: [], strava: { ...DEFAULT_STRAVA_CONFIG } };
+  return {
+    ...DEFAULT_INTEGRATION_CONFIG,
+    webhooks: [],
+    strava: { ...DEFAULT_STRAVA_CONFIG },
+    roburforma: { ...DEFAULT_ROBURFORMA_CONFIG },
+  };
 }
 
 function hasPlaintextSecrets(config: Partial<IntegrationConfig>): boolean {
@@ -280,6 +295,7 @@ function hasPlaintextSecrets(config: Partial<IntegrationConfig>): boolean {
       config.strava?.accessToken ||
       config.strava?.refreshToken ||
       config.strava?.clientSecret ||
+      config.roburforma?.apiKey ||
       config.webhooks?.some((w) => w.secret)
   );
 }
@@ -300,11 +316,16 @@ async function readIntegrationConfig(): Promise<{ config: IntegrationConfig; nee
     ...parsed,
     webhooks: (parsed.webhooks ?? []).map((w) => ({ ...w })),
     strava: { ...DEFAULT_STRAVA_CONFIG, ...(parsed.strava || {}) },
+    roburforma: { ...DEFAULT_ROBURFORMA_CONFIG, ...(parsed.roburforma || {}) },
   };
 
   const secrets = await readSecrets();
   if (secrets) {
     config.restApiKey = secrets.restApiKey || config.restApiKey;
+    config.roburforma = {
+      ...config.roburforma!,
+      apiKey: secrets.roburformaApiKey || config.roburforma!.apiKey,
+    };
     config.strava = {
       ...config.strava!,
       accessToken: secrets.stravaAccessToken || config.strava!.accessToken,
@@ -321,6 +342,7 @@ async function readIntegrationConfig(): Promise<{ config: IntegrationConfig; nee
 
 async function writeIntegrationConfig(config: IntegrationConfig): Promise<void> {
   const strava = config.strava ?? DEFAULT_STRAVA_CONFIG;
+  const roburforma = config.roburforma ?? DEFAULT_ROBURFORMA_CONFIG;
   const webhookSecrets: Record<string, string> = {};
   for (const w of config.webhooks) {
     if (w.secret) webhookSecrets[w.id] = w.secret;
@@ -330,6 +352,7 @@ async function writeIntegrationConfig(config: IntegrationConfig): Promise<void> 
     stravaAccessToken: strava.accessToken,
     stravaRefreshToken: strava.refreshToken ?? '',
     stravaClientSecret: strava.clientSecret ?? '',
+    roburformaApiKey: roburforma.apiKey,
     webhookSecrets,
   });
 
@@ -338,6 +361,7 @@ async function writeIntegrationConfig(config: IntegrationConfig): Promise<void> 
     restApiKey: '',
     webhooks: config.webhooks.map(({ secret: _secret, ...w }) => w),
     strava: { ...strava, accessToken: '', refreshToken: '', clientSecret: '' },
+    roburforma: { ...roburforma, apiKey: '' },
   };
   await AsyncStorage.setItem(KEYS.INTEGRATION_CONFIG, JSON.stringify(publicConfig));
 }

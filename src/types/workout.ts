@@ -36,6 +36,9 @@ export interface Workout {
   stravaActivityId?: number | string | null;
   stravaUploadId?: number | string | null;
   stravaSyncedAt?: string | null;
+  /** Set when the workout was run from a RoburformaAI planned session. */
+  plannedSessionId?: string | null;
+  roburformaSyncedAt?: string | null;
 }
 
 export interface WebhookEndpoint {
@@ -52,7 +55,8 @@ export type IntegrationEventType =
   | 'workout.deleted'
   | 'ping'
   | 'strava.upload'
-  | 'strava.test';
+  | 'strava.test'
+  | 'roburforma.log';
 
 export interface StravaConfig {
   enabled: boolean;
@@ -67,12 +71,23 @@ export interface StravaConfig {
   autoSync: boolean;
 }
 
+export interface RoburformaConfig {
+  enabled: boolean;
+  /** Base URL of the RoburformaAI server, e.g. https://app.roburformaai.app */
+  baseUrl: string;
+  /** Personal external API key (hck_...). Stored in SecureStore, never in AsyncStorage. */
+  apiKey: string;
+  /** Log finished workouts back to RoburformaAI (needs a key with the 'write' scope). */
+  autoLog: boolean;
+}
+
 export interface IntegrationConfig {
   restApiBaseUrl: string;
   restApiKey: string;
   autoSyncOnComplete: boolean;
   webhooks: WebhookEndpoint[];
   strava?: StravaConfig;
+  roburforma?: RoburformaConfig;
 }
 
 export interface IntegrationDeliveryLog {

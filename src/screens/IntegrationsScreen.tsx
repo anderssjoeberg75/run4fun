@@ -9,6 +9,7 @@ import {
 } from '../types/workout';
 import { useIntegrationStyles } from '../components/integrations/styles';
 import { StravaCard } from '../components/integrations/StravaCard';
+import { RoburformaCard } from '../components/integrations/RoburformaCard';
 import { AutoSyncCard } from '../components/integrations/AutoSyncCard';
 import { RestApiCard } from '../components/integrations/RestApiCard';
 import { WebhooksCard } from '../components/integrations/WebhooksCard';
@@ -257,8 +258,10 @@ export function IntegrationsScreen() {
         Integrationer
       </Text>
       <Text style={styles.subtitle}>
-        Koppla Run4fun mot Strava, dina egna system via REST API och webhooks
+        Koppla Run4fun mot RoburformaAI, Strava, dina egna system via REST API och webhooks
       </Text>
+
+      <RoburformaCard config={config} persistConfig={persistConfig} />
 
       <StravaCard
         stravaConfig={stravaConfig}

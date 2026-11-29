@@ -19,6 +19,7 @@ import {
   sendToWebhook,
 } from './integrations';
 import { uploadWorkoutToStrava } from './strava';
+import { logWorkoutToRoburforma, normalizeRoburformaUrl } from './roburforma';
 
 /** After this many failed retries a delivery is given up (≈ 1–2 days with backoff). */
 export const MAX_DELIVERY_ATTEMPTS = 8;
@@ -47,6 +48,23 @@ export async function syncCompletedWorkout(workout: Workout): Promise<void> {
       });
     } else if (res.retryable) {
       await enqueueDeliveries([{ kind: 'strava', event: 'strava.upload', workoutId: workout.id }]);
+    }
+  }
+
+  const robur = config.roburforma;
+  if (robur?.enabled && robur.autoLog && robur.apiKey.trim()) {
+    const res = await logWorkoutToRoburforma(robur, workout);
+    await appendIntegrationLogs([
+      makeDeliveryLog(
+        'RoburformaAI',
+        normalizeRoburformaUrl(robur.baseUrl) ?? robur.baseUrl,
+        'roburforma.log',
+        { ok: res.success, status: res.status, message: res.message },
+        workout.id
+      ),
+    ]);
+    if (res.success) {
+      await localWorkoutRepository.patch(workout.id, { roburformaSyncedAt: new Date().toISOString() });
     }
   }
 }
