@@ -19,6 +19,8 @@ const KEYS = {
   WORKOUTS: '@run4fun/workouts_v1',
   INTEGRATION_CONFIG: '@run4fun/integration_config_v1',
   INTEGRATION_LOGS: '@run4fun/integration_logs_v1',
+  // SecureStore keys may only contain alphanumerics, '.', '-' and '_'
+  SECRETS: 'run4fun.integration_secrets_v1',
 };
 
 export const DEFAULT_STRAVA_CONFIG: StravaConfig = {
@@ -40,6 +42,31 @@ export const DEFAULT_INTEGRATION_CONFIG: IntegrationConfig = {
   strava: DEFAULT_STRAVA_CONFIG,
 };
 
+// All read-modify-write operations go through one queue so concurrent writers
+// (e.g. saving a workout while a sync marks another as synced) cannot lose updates.
+let writeQueue: Promise<unknown> = Promise.resolve();
+function withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+  const run = writeQueue.then(fn, fn);
+  writeQueue = run.catch(() => undefined);
+  return run;
+}
+
+function sortNewestFirst(workouts: Workout[]): Workout[] {
+  return workouts.sort(
+    (a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime()
+  );
+}
+
+async function readWorkouts(): Promise<Workout[]> {
+  const raw = await AsyncStorage.getItem(KEYS.WORKOUTS);
+  if (!raw) return [];
+  try {
+    return sortNewestFirst(JSON.parse(raw) as Workout[]);
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Repository interface designed so local AsyncStorage can easily be swapped
  * for a remote backend/database later without changing UI code.
@@ -47,41 +74,45 @@ export const DEFAULT_INTEGRATION_CONFIG: IntegrationConfig = {
 export interface WorkoutRepository {
   getAll(): Promise<Workout[]>;
   save(workout: Workout): Promise<void>;
-  update(workout: Workout): Promise<void>;
+  /** Applies `changes` to the latest stored version. Returns null if the workout no longer exists. */
+  patch(id: string, changes: Partial<Workout>): Promise<Workout | null>;
   remove(id: string): Promise<void>;
   seedDemoWorkouts(): Promise<Workout[]>;
 }
 
 export const localWorkoutRepository: WorkoutRepository = {
-  async getAll(): Promise<Workout[]> {
-    const raw = await AsyncStorage.getItem(KEYS.WORKOUTS);
-    if (!raw) return [];
-    try {
-      const parsed = JSON.parse(raw) as Workout[];
-      return parsed.sort(
-        (a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime()
+  getAll: readWorkouts,
+
+  save(workout: Workout): Promise<void> {
+    return withWriteLock(async () => {
+      const existing = await readWorkouts();
+      const updated = [workout, ...existing.filter((w) => w.id !== workout.id)];
+      await AsyncStorage.setItem(KEYS.WORKOUTS, JSON.stringify(updated));
+    });
+  },
+
+  patch(id: string, changes: Partial<Workout>): Promise<Workout | null> {
+    return withWriteLock(async () => {
+      const existing = await readWorkouts();
+      const current = existing.find((w) => w.id === id);
+      if (!current) return null;
+      const next: Workout = { ...current, ...changes, id };
+      await AsyncStorage.setItem(
+        KEYS.WORKOUTS,
+        JSON.stringify(existing.map((w) => (w.id === id ? next : w)))
       );
-    } catch {
-      return [];
-    }
+      return next;
+    });
   },
 
-  async save(workout: Workout): Promise<void> {
-    const existing = await this.getAll();
-    const updated = [workout, ...existing.filter((w) => w.id !== workout.id)];
-    await AsyncStorage.setItem(KEYS.WORKOUTS, JSON.stringify(updated));
-  },
-
-  async update(workout: Workout): Promise<void> {
-    const existing = await this.getAll();
-    const updated = existing.map((w) => (w.id === workout.id ? workout : w));
-    await AsyncStorage.setItem(KEYS.WORKOUTS, JSON.stringify(updated));
-  },
-
-  async remove(id: string): Promise<void> {
-    const existing = await this.getAll();
-    const updated = existing.filter((w) => w.id !== id);
-    await AsyncStorage.setItem(KEYS.WORKOUTS, JSON.stringify(updated));
+  remove(id: string): Promise<void> {
+    return withWriteLock(async () => {
+      const existing = await readWorkouts();
+      await AsyncStorage.setItem(
+        KEYS.WORKOUTS,
+        JSON.stringify(existing.filter((w) => w.id !== id))
+      );
+    });
   },
 
   async seedDemoWorkouts(): Promise<Workout[]> {
@@ -157,36 +188,162 @@ export const localWorkoutRepository: WorkoutRepository = {
       };
     });
 
-    const existing = await this.getAll();
-    const existingIds = new Set(existing.map((w) => w.id));
-    const merged = [...created.filter((c) => !existingIds.has(c.id)), ...existing];
-    await AsyncStorage.setItem(KEYS.WORKOUTS, JSON.stringify(merged));
-    return merged.sort(
-      (a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime()
-    );
+    return withWriteLock(async () => {
+      const existing = await readWorkouts();
+      const existingIds = new Set(existing.map((w) => w.id));
+      const merged = sortNewestFirst([
+        ...created.filter((c) => !existingIds.has(c.id)),
+        ...existing,
+      ]);
+      await AsyncStorage.setItem(KEYS.WORKOUTS, JSON.stringify(merged));
+      return merged;
+    });
   },
 };
 
-export async function loadIntegrationConfig(): Promise<IntegrationConfig> {
-  const raw = await AsyncStorage.getItem(KEYS.INTEGRATION_CONFIG);
-  if (!raw) return DEFAULT_INTEGRATION_CONFIG;
+// ---------------------------------------------------------------------------
+// Integration config. Secrets (API keys, tokens, webhook secrets) are kept out of
+// AsyncStorage and stored in the OS keychain/keystore via expo-secure-store.
+// On web, where SecureStore is unavailable, they fall back to AsyncStorage.
+// ---------------------------------------------------------------------------
+
+interface IntegrationSecrets {
+  restApiKey: string;
+  stravaAccessToken: string;
+  stravaRefreshToken: string;
+  stravaClientSecret: string;
+  webhookSecrets: Record<string, string>;
+}
+
+type SecureStoreModule = typeof import('expo-secure-store');
+
+async function getSecureStore(): Promise<SecureStoreModule | null> {
   try {
-    const parsed = JSON.parse(raw) as Partial<IntegrationConfig>;
-    return {
-      ...DEFAULT_INTEGRATION_CONFIG,
-      ...parsed,
-      strava: {
-        ...DEFAULT_STRAVA_CONFIG,
-        ...(parsed.strava || {}),
-      },
-    };
+    const mod = await import('expo-secure-store');
+    return (await mod.isAvailableAsync()) ? mod : null;
   } catch {
-    return DEFAULT_INTEGRATION_CONFIG;
+    return null;
   }
 }
 
-export async function saveIntegrationConfig(config: IntegrationConfig): Promise<void> {
-  await AsyncStorage.setItem(KEYS.INTEGRATION_CONFIG, JSON.stringify(config));
+async function readSecrets(): Promise<IntegrationSecrets | null> {
+  const store = await getSecureStore();
+  const raw = store
+    ? await store.getItemAsync(KEYS.SECRETS)
+    : await AsyncStorage.getItem(KEYS.SECRETS);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as IntegrationSecrets;
+  } catch {
+    return null;
+  }
+}
+
+async function writeSecrets(secrets: IntegrationSecrets): Promise<void> {
+  const raw = JSON.stringify(secrets);
+  const store = await getSecureStore();
+  if (store) {
+    await store.setItemAsync(KEYS.SECRETS, raw);
+  } else {
+    await AsyncStorage.setItem(KEYS.SECRETS, raw);
+  }
+}
+
+function freshDefaultConfig(): IntegrationConfig {
+  return { ...DEFAULT_INTEGRATION_CONFIG, webhooks: [], strava: { ...DEFAULT_STRAVA_CONFIG } };
+}
+
+function hasPlaintextSecrets(config: Partial<IntegrationConfig>): boolean {
+  return Boolean(
+    config.restApiKey ||
+      config.strava?.accessToken ||
+      config.strava?.refreshToken ||
+      config.strava?.clientSecret ||
+      config.webhooks?.some((w) => w.secret)
+  );
+}
+
+async function readIntegrationConfig(): Promise<{ config: IntegrationConfig; needsMigration: boolean }> {
+  const raw = await AsyncStorage.getItem(KEYS.INTEGRATION_CONFIG);
+  let parsed: Partial<IntegrationConfig> = {};
+  if (raw) {
+    try {
+      parsed = JSON.parse(raw) as Partial<IntegrationConfig>;
+    } catch {
+      parsed = {};
+    }
+  }
+  const base = freshDefaultConfig();
+  const config: IntegrationConfig = {
+    ...base,
+    ...parsed,
+    webhooks: (parsed.webhooks ?? []).map((w) => ({ ...w })),
+    strava: { ...DEFAULT_STRAVA_CONFIG, ...(parsed.strava || {}) },
+  };
+
+  const secrets = await readSecrets();
+  if (secrets) {
+    config.restApiKey = secrets.restApiKey || config.restApiKey;
+    config.strava = {
+      ...config.strava!,
+      accessToken: secrets.stravaAccessToken || config.strava!.accessToken,
+      refreshToken: secrets.stravaRefreshToken || config.strava!.refreshToken,
+      clientSecret: secrets.stravaClientSecret || config.strava!.clientSecret,
+    };
+    config.webhooks = config.webhooks.map((w) => ({
+      ...w,
+      secret: secrets.webhookSecrets?.[w.id] || w.secret,
+    }));
+  }
+  return { config, needsMigration: hasPlaintextSecrets(parsed) };
+}
+
+async function writeIntegrationConfig(config: IntegrationConfig): Promise<void> {
+  const strava = config.strava ?? DEFAULT_STRAVA_CONFIG;
+  const webhookSecrets: Record<string, string> = {};
+  for (const w of config.webhooks) {
+    if (w.secret) webhookSecrets[w.id] = w.secret;
+  }
+  await writeSecrets({
+    restApiKey: config.restApiKey,
+    stravaAccessToken: strava.accessToken,
+    stravaRefreshToken: strava.refreshToken ?? '',
+    stravaClientSecret: strava.clientSecret ?? '',
+    webhookSecrets,
+  });
+
+  const publicConfig: IntegrationConfig = {
+    ...config,
+    restApiKey: '',
+    webhooks: config.webhooks.map(({ secret: _secret, ...w }) => w),
+    strava: { ...strava, accessToken: '', refreshToken: '', clientSecret: '' },
+  };
+  await AsyncStorage.setItem(KEYS.INTEGRATION_CONFIG, JSON.stringify(publicConfig));
+}
+
+export async function loadIntegrationConfig(): Promise<IntegrationConfig> {
+  const { config, needsMigration } = await readIntegrationConfig();
+  if (needsMigration) {
+    // Move secrets saved by older versions out of plaintext storage.
+    await withWriteLock(() => writeIntegrationConfig(config));
+  }
+  return config;
+}
+
+/**
+ * Applies `mutator` to the latest stored config and saves it. Mutators should only
+ * touch the fields they intend to change, so concurrent writers (UI edits, Strava
+ * token refresh) never overwrite each other with stale copies.
+ */
+export function updateIntegrationConfig(
+  mutator: (current: IntegrationConfig) => IntegrationConfig
+): Promise<IntegrationConfig> {
+  return withWriteLock(async () => {
+    const { config } = await readIntegrationConfig();
+    const next = mutator(config);
+    await writeIntegrationConfig(next);
+    return next;
+  });
 }
 
 export async function loadIntegrationLogs(): Promise<IntegrationDeliveryLog[]> {
@@ -199,15 +356,17 @@ export async function loadIntegrationLogs(): Promise<IntegrationDeliveryLog[]> {
   }
 }
 
-export async function appendIntegrationLogs(
+export function appendIntegrationLogs(
   newLogs: IntegrationDeliveryLog[]
 ): Promise<IntegrationDeliveryLog[]> {
-  const existing = await loadIntegrationLogs();
-  const merged = [...newLogs, ...existing].slice(0, 50); // keep latest 50 deliveries
-  await AsyncStorage.setItem(KEYS.INTEGRATION_LOGS, JSON.stringify(merged));
-  return merged;
+  return withWriteLock(async () => {
+    const existing = await loadIntegrationLogs();
+    const merged = [...newLogs, ...existing].slice(0, 50); // keep latest 50 deliveries
+    await AsyncStorage.setItem(KEYS.INTEGRATION_LOGS, JSON.stringify(merged));
+    return merged;
+  });
 }
 
-export async function clearIntegrationLogs(): Promise<void> {
-  await AsyncStorage.removeItem(KEYS.INTEGRATION_LOGS);
+export function clearIntegrationLogs(): Promise<void> {
+  return withWriteLock(() => AsyncStorage.removeItem(KEYS.INTEGRATION_LOGS));
 }

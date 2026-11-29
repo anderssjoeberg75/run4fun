@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as Location from 'expo-location';
-import { Platform } from 'react-native';
+import * as TaskManager from 'expo-task-manager';
+import { AppState, Platform } from 'react-native';
 import {
   ActivityType,
   ACTIVITY_META,
@@ -10,12 +11,13 @@ import {
 import {
   calculateElevationGain,
   calculatePaceSecondsPerKm,
+  calculateRollingPace,
   calculateSpeedKmh,
   calculateSplits,
   calculateTotalDistance,
   estimateCalories,
   generateSimulatedPoint,
-  haversineMeters,
+  shouldAcceptPoint,
 } from '../utils/geo';
 
 export type TrackingStatus = 'idle' | 'tracking' | 'paused';
@@ -40,6 +42,33 @@ export interface TrackerState {
   discard: () => void;
 }
 
+const LOCATION_TASK = 'run4fun-workout-location';
+const SUPPORTS_BACKGROUND = Platform.OS !== 'web';
+
+function toGeoPoint(loc: Location.LocationObject): GeoPoint {
+  return {
+    latitude: loc.coords.latitude,
+    longitude: loc.coords.longitude,
+    altitude: loc.coords.altitude,
+    accuracy: loc.coords.accuracy,
+    speed: loc.coords.speed,
+    timestamp: loc.timestamp,
+  };
+}
+
+// Background location updates are delivered to a task that must be defined at module
+// scope. It forwards points to whichever tracker is currently recording.
+let backgroundListener: ((points: GeoPoint[]) => void) | null = null;
+if (SUPPORTS_BACKGROUND) {
+  TaskManager.defineTask<{ locations: Location.LocationObject[] }>(
+    LOCATION_TASK,
+    async ({ data, error }) => {
+      if (error || !data?.locations) return;
+      backgroundListener?.(data.locations.map(toGeoPoint));
+    }
+  );
+}
+
 export function useLocationTracker(): TrackerState {
   const [status, setStatus] = useState<TrackingStatus>('idle');
   const [activityType, setActivityType] = useState<ActivityType>('run');
@@ -47,19 +76,40 @@ export function useLocationTracker(): TrackerState {
   const [route, setRoute] = useState<GeoPoint[]>([]);
   const [currentLocation, setCurrentLocation] = useState<GeoPoint | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
-  const [distanceMeters, setDistanceMeters] = useState<number>(0);
   const [permissionError, setPermissionError] = useState<string | null>(null);
 
   const locationSubRef = useRef<Location.LocationSubscription | null>(null);
+  const backgroundActiveRef = useRef<boolean>(false);
+  const askedBackgroundRef = useRef<boolean>(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const simTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const simStepRef = useRef<number>(0);
   const startedAtRef = useRef<number | null>(null);
+  // Active time is derived from wall-clock timestamps so it stays correct even when
+  // JS timers are suspended (app in background, screen off).
+  const activeMsRef = useRef<number>(0);
+  const runningSinceRef = useRef<number | null>(null);
+  // Set on resume: the next fix starts a new segment so the pause is not counted.
+  const newSegmentRef = useRef<boolean>(false);
+
+  const currentActiveMs = useCallback(() => {
+    const running = runningSinceRef.current;
+    return activeMsRef.current + (running !== null ? Date.now() - running : 0);
+  }, []);
+
+  const tick = useCallback(() => {
+    setElapsedSeconds(Math.floor(currentActiveMs() / 1000));
+  }, [currentActiveMs]);
 
   const stopWatchers = useCallback(() => {
     if (locationSubRef.current) {
       locationSubRef.current.remove();
       locationSubRef.current = null;
+    }
+    if (backgroundActiveRef.current) {
+      backgroundActiveRef.current = false;
+      backgroundListener = null;
+      Location.stopLocationUpdatesAsync(LOCATION_TASK).catch(() => undefined);
     }
     if (timerRef.current) {
       clearInterval(timerRef.current);
@@ -69,11 +119,23 @@ export function useLocationTracker(): TrackerState {
       clearInterval(simTimerRef.current);
       simTimerRef.current = null;
     }
+    if (runningSinceRef.current !== null) {
+      activeMsRef.current += Date.now() - runningSinceRef.current;
+      runningSinceRef.current = null;
+    }
   }, []);
 
   useEffect(() => {
     return () => stopWatchers();
   }, [stopWatchers]);
+
+  // Catch the clock up immediately when returning from the background.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && runningSinceRef.current !== null) tick();
+    });
+    return () => sub.remove();
+  }, [tick]);
 
   // Grab initial position once for map centering when not simulating
   useEffect(() => {
@@ -99,14 +161,7 @@ export function useLocationTracker(): TrackerState {
           accuracy: Location.Accuracy.Balanced,
         });
         if (!cancelled) {
-          setCurrentLocation({
-            latitude: pos.coords.latitude,
-            longitude: pos.coords.longitude,
-            altitude: pos.coords.altitude,
-            accuracy: pos.coords.accuracy,
-            speed: pos.coords.speed,
-            timestamp: pos.timestamp,
-          });
+          setCurrentLocation(toGeoPoint(pos));
         }
       } catch {
         // Silently keep null; user can retry on Start or use simulator
@@ -118,76 +173,115 @@ export function useLocationTracker(): TrackerState {
     };
   }, [simulationMode]);
 
-  const appendPoint = useCallback((pt: GeoPoint) => {
-    setCurrentLocation(pt);
+  const appendPoints = useCallback((incoming: GeoPoint[]) => {
+    if (incoming.length === 0) return;
+    setCurrentLocation(incoming[incoming.length - 1]);
+    const startSegment = newSegmentRef.current;
+    newSegmentRef.current = false;
+
     setRoute((prev) => {
-      if (prev.length === 0) {
-        return [pt];
-      }
-      const last = prev[prev.length - 1];
-      const delta = haversineMeters(last, pt);
-      // Filter tiny GPS jitter (< 2m) and impossible teleports (> 150m in 1s)
-      if (delta < 2 || delta > 150) {
-        return prev;
-      }
-      setDistanceMeters((d) => d + delta);
-      return [...prev, pt];
+      const next = prev.slice();
+      incoming.forEach((pt, i) => {
+        const last = next[next.length - 1];
+        if (!last) {
+          next.push(pt);
+        } else if (i === 0 && startSegment) {
+          next.push({ ...pt, segmentStart: true });
+        } else if (shouldAcceptPoint(last, pt)) {
+          next.push(pt);
+        }
+      });
+      return next.length === prev.length ? prev : next;
     });
   }, []);
 
-  const beginRecordingStreams = useCallback(async () => {
+  const startBackgroundUpdates = useCallback(async (): Promise<boolean> => {
+    if (!SUPPORTS_BACKGROUND) return false;
+    try {
+      let { status: bg } = await Location.getBackgroundPermissionsAsync();
+      if (bg !== 'granted' && !askedBackgroundRef.current) {
+        askedBackgroundRef.current = true;
+        bg = (await Location.requestBackgroundPermissionsAsync()).status;
+      }
+      if (bg !== 'granted') return false;
+
+      backgroundListener = appendPoints;
+      await Location.startLocationUpdatesAsync(LOCATION_TASK, {
+        accuracy: Location.Accuracy.BestForNavigation,
+        timeInterval: 1500,
+        distanceInterval: 3,
+        activityType: Location.ActivityType.Fitness,
+        pausesUpdatesAutomatically: false,
+        showsBackgroundLocationIndicator: true,
+        foregroundService: {
+          notificationTitle: 'Run4fun spårar ditt pass',
+          notificationBody: 'GPS-spårning pågår i bakgrunden.',
+        },
+      });
+      backgroundActiveRef.current = true;
+      return true;
+    } catch {
+      backgroundListener = null;
+      return false;
+    }
+  }, [appendPoints]);
+
+  /** Starts clock + location streams. Returns false if location permission is missing. */
+  const beginRecordingStreams = useCallback(async (): Promise<boolean> => {
     stopWatchers();
 
-    // 1-second active duration timer
-    timerRef.current = setInterval(() => {
-      setElapsedSeconds((s) => s + 1);
-    }, 1000);
+    const startClock = () => {
+      runningSinceRef.current = Date.now();
+      timerRef.current = setInterval(tick, 1000);
+    };
 
     if (simulationMode) {
       setPermissionError(null);
+      startClock();
       const baseTime = startedAtRef.current ?? Date.now();
       simTimerRef.current = setInterval(() => {
         simStepRef.current += 1;
-        const nextPt = generateSimulatedPoint(simStepRef.current, baseTime);
-        appendPoint(nextPt);
+        appendPoints([generateSimulatedPoint(simStepRef.current, baseTime)]);
       }, 1000);
-      return;
+      return true;
     }
 
     const { status: perm } = await Location.requestForegroundPermissionsAsync();
     if (perm !== 'granted') {
-      stopWatchers();
-      setStatus('idle');
       setPermissionError('GPS-behörighet krävs för live-spårning. Du kan även slå på GPS-simulatorn.');
-      return;
+      return false;
     }
 
     setPermissionError(null);
+    startClock();
+
+    if (await startBackgroundUpdates()) return true;
+
+    // Fallback: foreground-only tracking (web, or background permission denied)
+    if (SUPPORTS_BACKGROUND) {
+      setPermissionError(
+        'Tillåt plats "Alltid" för att fortsätta spåra när skärmen är släckt eller appen ligger i bakgrunden.'
+      );
+    }
     locationSubRef.current = await Location.watchPositionAsync(
       {
         accuracy: Location.Accuracy.BestForNavigation,
         timeInterval: 1500,
         distanceInterval: 3,
       },
-      (loc) => {
-        appendPoint({
-          latitude: loc.coords.latitude,
-          longitude: loc.coords.longitude,
-          altitude: loc.coords.altitude,
-          accuracy: loc.coords.accuracy,
-          speed: loc.coords.speed,
-          timestamp: loc.timestamp,
-        });
-      }
+      (loc) => appendPoints([toGeoPoint(loc)])
     );
-  }, [appendPoint, simulationMode, stopWatchers]);
+    return true;
+  }, [appendPoints, simulationMode, startBackgroundUpdates, stopWatchers, tick]);
 
   const start = useCallback(async () => {
     const now = Date.now();
     startedAtRef.current = now;
     simStepRef.current = 0;
+    activeMsRef.current = 0;
+    runningSinceRef.current = null;
+    newSegmentRef.current = false;
     setRoute([]);
-    setDistanceMeters(0);
     setElapsedSeconds(0);
     setStatus('tracking');
 
@@ -197,42 +291,48 @@ export function useLocationTracker(): TrackerState {
       setCurrentLocation(startPt);
     }
 
-    await beginRecordingStreams();
+    if (!(await beginRecordingStreams())) {
+      setStatus('idle');
+    }
   }, [beginRecordingStreams, simulationMode]);
 
   const pause = useCallback(() => {
     stopWatchers();
+    tick();
     setStatus('paused');
-  }, [stopWatchers]);
+  }, [stopWatchers, tick]);
 
   const resume = useCallback(async () => {
+    newSegmentRef.current = true;
     setStatus('tracking');
-    await beginRecordingStreams();
+    if (!(await beginRecordingStreams())) {
+      setStatus('paused');
+    }
   }, [beginRecordingStreams]);
 
   const discard = useCallback(() => {
     stopWatchers();
     startedAtRef.current = null;
     simStepRef.current = 0;
+    activeMsRef.current = 0;
+    newSegmentRef.current = false;
     setStatus('idle');
     setRoute([]);
-    setDistanceMeters(0);
     setElapsedSeconds(0);
   }, [stopWatchers]);
 
   const stopAndBuildWorkout = useCallback((): Workout | null => {
     stopWatchers();
     const endedAt = Date.now();
-    const startedAt = startedAtRef.current ?? endedAt - elapsedSeconds * 1000;
+    const durationSeconds = Math.floor(activeMsRef.current / 1000);
+    const startedAt = startedAtRef.current ?? endedAt - durationSeconds * 1000;
 
-    if (elapsedSeconds < 2 && route.length < 2) {
+    if (durationSeconds < 2 && route.length < 2) {
       discard();
       return null;
     }
 
-    const totalDistance = Math.max(distanceMeters, calculateTotalDistance(route));
-    const avgPace = calculatePaceSecondsPerKm(totalDistance, elapsedSeconds);
-    const avgSpeed = calculateSpeedKmh(totalDistance, elapsedSeconds);
+    const totalDistance = calculateTotalDistance(route);
     const label = ACTIVITY_META[activityType].label;
     const hour = new Date(startedAt).getHours();
     const timeOfDay =
@@ -244,11 +344,11 @@ export function useLocationTracker(): TrackerState {
       activityType,
       startedAt: new Date(startedAt).toISOString(),
       endedAt: new Date(endedAt).toISOString(),
-      durationSeconds: elapsedSeconds,
+      durationSeconds,
       distanceMeters: totalDistance,
-      avgPaceSecondsPerKm: avgPace,
-      avgSpeedKmh: avgSpeed,
-      caloriesEstimate: estimateCalories(activityType, elapsedSeconds),
+      avgPaceSecondsPerKm: calculatePaceSecondsPerKm(totalDistance, durationSeconds),
+      avgSpeedKmh: calculateSpeedKmh(totalDistance, durationSeconds),
+      caloriesEstimate: estimateCalories(activityType, durationSeconds),
       elevationGainMeters: calculateElevationGain(route),
       route,
       splits: calculateSplits(route),
@@ -257,22 +357,13 @@ export function useLocationTracker(): TrackerState {
 
     discard();
     return workout;
-  }, [activityType, discard, distanceMeters, elapsedSeconds, route, stopWatchers]);
+  }, [activityType, discard, route, stopWatchers]);
 
+  // Derived from the route (which never counts distance across a pause) instead of
+  // being accumulated as a side effect inside a state updater.
+  const distanceMeters = useMemo(() => calculateTotalDistance(route), [route]);
   const avgPaceSecondsPerKm = calculatePaceSecondsPerKm(distanceMeters, elapsedSeconds);
-
-  // Compute rolling pace over the last ~8 points for responsive live pace display
-  let currentPaceSecondsPerKm: number | null = avgPaceSecondsPerKm;
-  if (route.length >= 4) {
-    const windowPts = route.slice(-8);
-    const windowDist = calculateTotalDistance(windowPts);
-    const windowSecs =
-      (windowPts[windowPts.length - 1].timestamp - windowPts[0].timestamp) / 1000;
-    const rolling = calculatePaceSecondsPerKm(windowDist, windowSecs);
-    if (rolling !== null) {
-      currentPaceSecondsPerKm = rolling;
-    }
-  }
+  const currentPaceSecondsPerKm = calculateRollingPace(route) ?? avgPaceSecondsPerKm;
 
   return {
     status,

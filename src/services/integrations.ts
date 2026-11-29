@@ -9,6 +9,7 @@ import {
   appendIntegrationLogs,
   loadIntegrationConfig,
 } from '../storage/workoutRepository';
+import { hmacSha256Hex } from '../utils/hmac';
 
 function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -59,12 +60,25 @@ export function buildWorkoutPayload(workout: Workout) {
   };
 }
 
+/**
+ * Signature header for webhook receivers: `sha256=<hex HMAC-SHA256 of the raw body>`.
+ * The secret itself is never sent over the wire.
+ */
+export function signWebhookBody(secret: string, body: string): string {
+  return `sha256=${hmacSha256Hex(secret, body)}`;
+}
+
 async function postJsonWithTimeout(
   url: string,
   body: unknown,
   headers: Record<string, string>,
+  signingSecret?: string,
   timeoutMs = 8000
 ): Promise<{ ok: boolean; status: number | null; message: string }> {
+  const json = JSON.stringify(body);
+  if (signingSecret) {
+    headers = { ...headers, 'X-Run4fun-Signature': signWebhookBody(signingSecret, json) };
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -76,7 +90,7 @@ async function postJsonWithTimeout(
         'X-Run4fun-Source': 'run4fun-mobile',
         ...headers,
       },
-      body: JSON.stringify(body),
+      body: json,
       signal: controller.signal,
     });
 
@@ -92,7 +106,7 @@ async function postJsonWithTimeout(
     const msg =
       err instanceof Error
         ? err.name === 'AbortError'
-          ? 'Timeout efter 8s'
+          ? `Timeout efter ${timeoutMs / 1000}s`
           : err.message
         : 'Okänt nätverksfel';
     return { ok: false, status: null, message: msg };
@@ -152,11 +166,12 @@ export async function dispatchWorkoutEvent(
       'X-Run4fun-Event': event,
       'X-Run4fun-Delivery': envelope.id,
     };
-    if (wh.secret?.trim()) {
-      headers['X-Run4fun-Secret'] = wh.secret.trim();
-    }
-
-    const result = await postJsonWithTimeout(wh.url.trim(), envelope, headers);
+    const result = await postJsonWithTimeout(
+      wh.url.trim(),
+      envelope,
+      headers,
+      wh.secret?.trim() || undefined
+    );
     logs.push({
       id: makeId('log'),
       timestamp: new Date().toISOString(),
@@ -199,15 +214,17 @@ export async function sendTestPing(
     'X-Run4fun-Delivery': envelope.id,
   };
 
-  if (secretOrApiKey?.trim()) {
-    if (mode === 'rest') {
-      headers.Authorization = `Bearer ${secretOrApiKey.trim()}`;
-    } else {
-      headers['X-Run4fun-Secret'] = secretOrApiKey.trim();
-    }
+  const secret = secretOrApiKey?.trim() || undefined;
+  if (secret && mode === 'rest') {
+    headers.Authorization = `Bearer ${secret}`;
   }
 
-  const result = await postJsonWithTimeout(targetUrl.trim(), envelope, headers);
+  const result = await postJsonWithTimeout(
+    targetUrl.trim(),
+    envelope,
+    headers,
+    mode === 'webhook' ? secret : undefined
+  );
   const log: IntegrationDeliveryLog = {
     id: makeId('log'),
     timestamp: new Date().toISOString(),

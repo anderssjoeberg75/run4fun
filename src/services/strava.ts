@@ -3,10 +3,98 @@ import {
   StravaConfig,
   Workout,
 } from '../types/workout';
-import { appendIntegrationLogs } from '../storage/workoutRepository';
+import { appendIntegrationLogs, updateIntegrationConfig } from '../storage/workoutRepository';
 import { workoutToGpx } from '../utils/geo';
 
 const STRAVA_API_BASE = 'https://www.strava.com/api/v3';
+const STRAVA_TOKEN_URL = 'https://www.strava.com/oauth/token';
+
+const isReactNative =
+  typeof navigator !== 'undefined' && (navigator as { product?: string }).product === 'ReactNative';
+
+/**
+ * React Native's FormData ignores the filename argument and its native networking layer
+ * rejects Blob parts ("Unrecognized FormData part"). It does accept `{ string, name, type }`,
+ * which is sent as a file part. Browsers need a real Blob.
+ */
+export function appendGpxFile(formData: FormData, gpx: string, filename: string): void {
+  const type = 'application/gpx+xml';
+  if (isReactNative || typeof Blob === 'undefined') {
+    formData.append('file', { string: gpx, name: filename, type } as unknown as Blob);
+  } else {
+    formData.append('file', new Blob([gpx], { type }), filename);
+  }
+}
+
+function canRefresh(config: StravaConfig): boolean {
+  return Boolean(config.refreshToken?.trim() && config.clientId?.trim() && config.clientSecret?.trim());
+}
+
+/** True when the token is known to expire within the next minute. */
+export function isStravaTokenExpired(config: StravaConfig, nowMs = Date.now()): boolean {
+  return typeof config.expiresAt === 'number' && config.expiresAt * 1000 - 60_000 <= nowMs;
+}
+
+/**
+ * Exchanges the refresh token for a new access token (Strava access tokens live 6 hours)
+ * and persists it. Returns the updated config, or null if refreshing is not possible.
+ */
+export async function refreshStravaToken(config: StravaConfig): Promise<StravaConfig | null> {
+  if (!canRefresh(config)) return null;
+  try {
+    const res = await fetch(STRAVA_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        client_id: config.clientId!.trim(),
+        client_secret: config.clientSecret!.trim(),
+        refresh_token: config.refreshToken!.trim(),
+        grant_type: 'refresh_token',
+      }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.access_token) return null;
+
+    const tokens = {
+      accessToken: data.access_token as string,
+      refreshToken: (data.refresh_token as string | undefined) ?? config.refreshToken,
+      expiresAt: data.expires_at as number | undefined,
+    };
+    await updateIntegrationConfig((current) => ({
+      ...current,
+      strava: { ...(current.strava ?? config), ...tokens },
+    }));
+    return { ...config, ...tokens };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Polls Strava until the uploaded file has been processed into an activity.
+ * Upload responses almost never contain the activity id immediately.
+ */
+async function waitForStravaActivityId(
+  uploadId: number | string,
+  accessToken: string,
+  attempts = 5,
+  delayMs = 2000
+): Promise<number | undefined> {
+  for (let i = 0; i < attempts; i++) {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    try {
+      const res = await fetch(`${STRAVA_API_BASE}/uploads/${uploadId}`, {
+        headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
+      });
+      const data = (await res.json().catch(() => null)) as StravaUploadResponse | null;
+      if (!res.ok || data?.error) return undefined;
+      if (data?.activity_id) return data.activity_id;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
 
 export interface StravaAthlete {
   id: number;
@@ -191,6 +279,11 @@ export async function uploadWorkoutToStrava(
     };
   }
 
+  let activeConfig = config;
+  if (isStravaTokenExpired(activeConfig)) {
+    activeConfig = (await refreshStravaToken(activeConfig)) ?? activeConfig;
+  }
+
   const gpxContent = workoutToGpx(workout);
   const stravaMeta = mapActivityTypeToStrava(workout.activityType);
   const description = buildStravaDescription(workout);
@@ -198,38 +291,45 @@ export async function uploadWorkoutToStrava(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
 
-  try {
+  const postUpload = (accessToken: string) => {
     const formData = new FormData();
-
-    // Create file blob if available (standard in web & modern RN fetch)
-    if (typeof Blob !== 'undefined') {
-      const gpxBlob = new Blob([gpxContent], { type: 'application/gpx+xml' });
-      formData.append('file', gpxBlob, `${workout.id}.gpx`);
-    } else {
-      formData.append('file', gpxContent as any);
-    }
-
+    appendGpxFile(formData, gpxContent, `${workout.id}.gpx`);
     formData.append('data_type', 'gpx');
+    formData.append('external_id', workout.id);
     formData.append('name', workout.title);
     formData.append('description', description);
     formData.append('activity_type', stravaMeta.type.toLowerCase());
+    formData.append('sport_type', stravaMeta.sport_type);
     formData.append('trainer', '0');
     formData.append('commute', '0');
 
-    const res = await fetch(`${STRAVA_API_BASE}/uploads`, {
+    return fetch(`${STRAVA_API_BASE}/uploads`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${config.accessToken.trim()}`,
+        Authorization: `Bearer ${accessToken.trim()}`,
       },
       body: formData,
       signal: controller.signal,
     });
+  };
+
+  try {
+    let res = await postUpload(activeConfig.accessToken);
+    if (res.status === 401) {
+      const refreshed = await refreshStravaToken(activeConfig);
+      if (refreshed) {
+        activeConfig = refreshed;
+        res = await postUpload(activeConfig.accessToken);
+      }
+    }
 
     const data = (await res.json().catch(() => null)) as StravaUploadResponse | null;
 
     if (res.ok && data?.id) {
-      const uploadId = data.id;
-      const activityId = data.activity_id || undefined;
+      const uploadId = data.id_str ?? data.id;
+      const activityId =
+        data.activity_id ||
+        (data.error ? undefined : await waitForStravaActivityId(uploadId, activeConfig.accessToken.trim()));
       const successMessage = `Passet "${workout.title}" har laddats upp till Strava (Upload ID: ${uploadId}).`;
 
       await appendIntegrationLogs([
@@ -310,7 +410,10 @@ export async function uploadWorkoutToStrava(
  * Builds the Strava OAuth authorization URL (used in the 1-click connect flow).
  */
 export function getStravaAuthorizeUrl(clientId: string, redirectUri: string): string {
-  const cleanClientId = clientId.trim() || '12345';
+  const cleanClientId = clientId.trim();
+  if (!cleanClientId) {
+    throw new Error('Strava Client ID saknas.');
+  }
   const cleanRedirectUri = redirectUri.trim();
   return (
     `https://www.strava.com/oauth/mobile/authorize` +
@@ -333,6 +436,7 @@ export async function exchangeStravaAuthCode(
   success: boolean;
   accessToken?: string;
   refreshToken?: string;
+  expiresAt?: number;
   athlete?: StravaAthlete;
   message: string;
 }> {
@@ -341,7 +445,7 @@ export async function exchangeStravaAuthCode(
   }
 
   try {
-    const res = await fetch('https://www.strava.com/oauth/token', {
+    const res = await fetch(STRAVA_TOKEN_URL, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -362,6 +466,7 @@ export async function exchangeStravaAuthCode(
         success: true,
         accessToken: data.access_token,
         refreshToken: data.refresh_token,
+        expiresAt: data.expires_at,
         athlete: data.athlete as StravaAthlete,
         message: 'Strava-kontot anslöts framgångsrikt!',
       };

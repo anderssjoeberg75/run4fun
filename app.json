@@ -23,7 +23,10 @@
       },
       "permissions": [
         "ACCESS_COARSE_LOCATION",
-        "ACCESS_FINE_LOCATION"
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION"
       ],
       "predictiveBackGestureEnabled": false
     },
@@ -34,7 +37,11 @@
       [
         "expo-location",
         {
-          "locationWhenInUsePermission": "Run4fun behöver GPS-åtkomst för att mäta rutt, distans och tempo."
+          "locationWhenInUsePermission": "Run4fun behöver GPS-åtkomst för att mäta rutt, distans och tempo.",
+          "locationAlwaysAndWhenInUsePermission": "Run4fun behöver platsåtkomst även i bakgrunden för att fortsätta spåra ditt pass när skärmen är släckt.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true,
+          "isIosBackgroundLocationEnabled": true
         }
       ],
       "expo-font",

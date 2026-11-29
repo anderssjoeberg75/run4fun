@@ -13,12 +13,17 @@ export interface SummaryStats {
   totalDistanceKm: number;
   totalDurationSeconds: number;
   totalCalories: number;
+  /** Running (run + trail) only. */
   avgPaceSecondsPerKm: number | null;
+  /** Running (run + trail) only. */
   longestRunKm: number;
+  /** Running (run + trail) only. */
   fastestPaceSecondsPerKm: number | null;
   byActivity: Record<ActivityType, { count: number; distanceKm: number }>;
   last7Days: WeeklyBucket[];
 }
+
+const RUNNING_TYPES: ReadonlySet<ActivityType> = new Set<ActivityType>(['run', 'trail']);
 
 const DAY_LABELS_SV = ['Sön', 'Mån', 'Tis', 'Ons', 'Tor', 'Fre', 'Lör'];
 
@@ -32,6 +37,9 @@ function toDateKey(date: Date): string {
 export function computeSummaryStats(workouts: Workout[]): SummaryStats {
   let totalDistanceMeters = 0;
   let totalDurationSeconds = 0;
+  // Pace/longest metrics only make sense for running; cycling would dominate them.
+  let runDistanceMeters = 0;
+  let runDurationSeconds = 0;
   let totalCalories = 0;
   let longestMeters = 0;
   let fastestPace: number | null = null;
@@ -69,10 +77,16 @@ export function computeSummaryStats(workouts: Workout[]): SummaryStats {
     totalDurationSeconds += w.durationSeconds;
     totalCalories += w.caloriesEstimate;
 
-    if (w.distanceMeters > longestMeters) {
+    const isRun = RUNNING_TYPES.has(w.activityType);
+    if (isRun) {
+      runDistanceMeters += w.distanceMeters;
+      runDurationSeconds += w.durationSeconds;
+    }
+    if (isRun && w.distanceMeters > longestMeters) {
       longestMeters = w.distanceMeters;
     }
     if (
+      isRun &&
       w.avgPaceSecondsPerKm !== null &&
       w.distanceMeters >= 500 &&
       (fastestPace === null || w.avgPaceSecondsPerKm < fastestPace)
@@ -93,8 +107,8 @@ export function computeSummaryStats(workouts: Workout[]): SummaryStats {
   }
 
   const avgPaceSecondsPerKm =
-    totalDistanceMeters >= 100 && totalDurationSeconds > 0
-      ? totalDurationSeconds / (totalDistanceMeters / 1000)
+    runDistanceMeters >= 100 && runDurationSeconds > 0
+      ? runDurationSeconds / (runDistanceMeters / 1000)
       : null;
 
   return {

@@ -16,6 +16,7 @@ import { HistoryScreen } from './src/screens/HistoryScreen';
 import { StatsScreen } from './src/screens/StatsScreen';
 import { IntegrationsScreen } from './src/screens/IntegrationsScreen';
 import { WorkoutDetailModal } from './src/components/WorkoutDetailModal';
+import { useLocationTracker } from './src/hooks/useLocationTracker';
 
 type TabKey = 'track' | 'history' | 'stats' | 'integrations';
 
@@ -40,6 +41,8 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabKey>('track');
   const [workouts, setWorkouts] = useState<Workout[]>([]);
   const [selectedWorkout, setSelectedWorkout] = useState<Workout | null>(null);
+  // Owned by App (not TrackScreen) so an active workout survives switching tabs.
+  const tracker = useLocationTracker();
 
   const reloadWorkouts = useCallback(async () => {
     const loaded = await localWorkoutRepository.getAll();
@@ -50,45 +53,54 @@ export default function App() {
     reloadWorkouts();
   }, [reloadWorkouts]);
 
-  const handleWorkoutComplete = useCallback(async (workout: Workout) => {
-    await localWorkoutRepository.save(workout);
-    await reloadWorkouts();
+  /** Pushes a newly saved workout to REST/webhooks and Strava. Runs in the background. */
+  const syncCompletedWorkout = useCallback(
+    async (workout: Workout) => {
+      const config = await loadIntegrationConfig();
 
-    let currentWorkout = workout;
-    const config = await loadIntegrationConfig();
-
-    // Auto-dispatch to REST API & webhooks if enabled
-    if (config.autoSyncOnComplete) {
-      const result = await dispatchWorkoutEvent('workout.completed', currentWorkout, config);
-      if (result.anySuccess) {
-        currentWorkout = { ...currentWorkout, syncedAt: new Date().toISOString() };
-        await localWorkoutRepository.update(currentWorkout);
+      if (config.autoSyncOnComplete) {
+        const result = await dispatchWorkoutEvent('workout.completed', workout, config);
+        if (result.anySuccess) {
+          await localWorkoutRepository.patch(workout.id, { syncedAt: new Date().toISOString() });
+        }
       }
-    }
 
-    // Auto-sync to Strava if enabled
-    if (config.strava?.enabled && config.strava?.autoSync && config.strava?.accessToken) {
-      const stravaRes = await uploadWorkoutToStrava(currentWorkout, config.strava);
-      if (stravaRes.success) {
-        currentWorkout = {
-          ...currentWorkout,
-          stravaSyncedAt: new Date().toISOString(),
-          stravaActivityId: stravaRes.activityId || stravaRes.uploadId,
-        };
-        await localWorkoutRepository.update(currentWorkout);
+      if (config.strava?.enabled && config.strava?.autoSync && config.strava?.accessToken) {
+        const stravaRes = await uploadWorkoutToStrava(workout, config.strava);
+        if (stravaRes.success) {
+          await localWorkoutRepository.patch(workout.id, {
+            stravaSyncedAt: new Date().toISOString(),
+            stravaUploadId: stravaRes.uploadId ?? null,
+            stravaActivityId: stravaRes.activityId ?? null,
+          });
+        }
       }
-    }
 
-    await reloadWorkouts();
-  }, [reloadWorkouts]);
+      await reloadWorkouts();
+    },
+    [reloadWorkouts]
+  );
+
+  /** Saves locally and returns as soon as the workout is safe; syncing continues in the background. */
+  const handleWorkoutComplete = useCallback(
+    async (workout: Workout) => {
+      await localWorkoutRepository.save(workout);
+      await reloadWorkouts();
+      syncCompletedWorkout(workout).catch((err: unknown) => {
+        console.warn('Background sync failed:', err);
+      });
+    },
+    [reloadWorkouts, syncCompletedWorkout]
+  );
 
   const handleSyncWorkoutNow = useCallback(
     async (workout: Workout): Promise<boolean> => {
       const result = await dispatchWorkoutEvent('workout.completed', workout);
       if (result.anySuccess) {
-        const synced: Workout = { ...workout, syncedAt: new Date().toISOString() };
-        await localWorkoutRepository.update(synced);
-        setSelectedWorkout(synced);
+        const synced = await localWorkoutRepository.patch(workout.id, {
+          syncedAt: new Date().toISOString(),
+        });
+        if (synced) setSelectedWorkout(synced);
         await reloadWorkouts();
       }
       return result.anySuccess;
@@ -107,13 +119,12 @@ export default function App() {
       }
       const res = await uploadWorkoutToStrava(workout, config.strava);
       if (res.success) {
-        const synced: Workout = {
-          ...workout,
+        const synced = await localWorkoutRepository.patch(workout.id, {
           stravaSyncedAt: new Date().toISOString(),
-          stravaActivityId: res.activityId || res.uploadId,
-        };
-        await localWorkoutRepository.update(synced);
-        setSelectedWorkout(synced);
+          stravaUploadId: res.uploadId ?? null,
+          stravaActivityId: res.activityId ?? null,
+        });
+        if (synced) setSelectedWorkout(synced);
         await reloadWorkouts();
       }
       return res;
@@ -148,7 +159,7 @@ export default function App() {
 
         <View style={styles.content}>
           {activeTab === 'track' && (
-            <TrackScreen onWorkoutComplete={handleWorkoutComplete} />
+            <TrackScreen tracker={tracker} onWorkoutComplete={handleWorkoutComplete} />
           )}
           {activeTab === 'history' && (
             <HistoryScreen

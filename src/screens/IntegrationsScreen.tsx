@@ -24,7 +24,7 @@ import {
   DEFAULT_STRAVA_CONFIG,
   loadIntegrationConfig,
   loadIntegrationLogs,
-  saveIntegrationConfig,
+  updateIntegrationConfig,
 } from '../storage/workoutRepository';
 import { sendTestPing } from '../services/integrations';
 import {
@@ -70,9 +70,13 @@ export function IntegrationsScreen() {
     };
   }, []);
 
-  const persistConfig = async (next: IntegrationConfig) => {
-    setConfig(next);
-    await saveIntegrationConfig(next);
+  /**
+   * Applies a field-level change to local state and to the latest stored config,
+   * so it never overwrites changes made elsewhere (e.g. a Strava token refresh).
+   */
+  const persistConfig = async (mutator: (current: IntegrationConfig) => IntegrationConfig) => {
+    setConfig((prev) => mutator(prev));
+    await updateIntegrationConfig(mutator);
   };
 
   const handleAddWebhook = async () => {
@@ -90,27 +94,27 @@ export function IntegrationsScreen() {
       events: ['workout.completed', 'workout.deleted'],
     };
 
-    await persistConfig({
-      ...config,
-      webhooks: [...config.webhooks, hook],
-    });
+    await persistConfig((c) => ({
+      ...c,
+      webhooks: [...c.webhooks, hook],
+    }));
     setNewHookName('');
     setNewHookUrl('');
     setNewHookSecret('');
   };
 
   const handleToggleWebhook = async (id: string, enabled: boolean) => {
-    await persistConfig({
-      ...config,
-      webhooks: config.webhooks.map((w) => (w.id === id ? { ...w, enabled } : w)),
-    });
+    await persistConfig((c) => ({
+      ...c,
+      webhooks: c.webhooks.map((w) => (w.id === id ? { ...w, enabled } : w)),
+    }));
   };
 
   const handleRemoveWebhook = async (id: string) => {
-    await persistConfig({
-      ...config,
-      webhooks: config.webhooks.filter((w) => w.id !== id),
-    });
+    await persistConfig((c) => ({
+      ...c,
+      webhooks: c.webhooks.filter((w) => w.id !== id),
+    }));
   };
 
   const handleTestWebhook = async (wh: WebhookEndpoint) => {
@@ -157,42 +161,67 @@ export function IntegrationsScreen() {
         return;
       }
 
+      const clientSecret = stravaConfig.clientSecret?.trim() || '';
+      if (!clientSecret) {
+        setShowAdvancedStrava(true);
+        Alert.alert('Client Secret saknas', 'Ange din Strava Client Secret för att slutföra OAuth-anslutningen.');
+        return;
+      }
+
       const authUrl = getStravaAuthorizeUrl(clientId, redirectUri);
       const result = await WebBrowser.openAuthSessionAsync(authUrl, redirectUri);
 
-      if (result.type === 'success' && result.url) {
-        const parsed = new URL(result.url);
-        const code = parsed.searchParams.get('code');
-        if (code && stravaConfig.clientSecret?.trim()) {
-          const exchangeRes = await exchangeStravaAuthCode(
-            code,
-            clientId,
-            stravaConfig.clientSecret.trim()
-          );
-          if (exchangeRes.success && exchangeRes.accessToken) {
-            const athleteName = exchangeRes.athlete
-              ? `${exchangeRes.athlete.firstname || ''} ${exchangeRes.athlete.lastname || ''}`.trim()
-              : undefined;
-            await persistConfig({
-              ...config,
-              strava: {
-                ...stravaConfig,
-                enabled: true,
-                autoSync: true,
-                accessToken: exchangeRes.accessToken,
-                refreshToken: exchangeRes.refreshToken,
-                athleteName,
-                athleteId: exchangeRes.athlete?.id,
-              },
-            });
-            await refresh();
-            Alert.alert('Strava ansluten! 🎉', `Välkommen, ${athleteName || 'löpare'}!`);
-            return;
-          }
+      if (result.type !== 'success' || !result.url) {
+        if (result.type !== 'cancel' && result.type !== 'dismiss') {
+          Alert.alert('Strava-anslutning misslyckades', 'Inloggningen hos Strava slutfördes inte. Försök igen.');
         }
+        return;
       }
+
+      const parsed = new URL(result.url);
+      const code = parsed.searchParams.get('code');
+      if (!code) {
+        const stravaError = parsed.searchParams.get('error');
+        Alert.alert(
+          'Strava-anslutning nekades',
+          stravaError === 'access_denied'
+            ? 'Du nekade Run4fun åtkomst till Strava.'
+            : 'Strava returnerade ingen auktoriseringskod.'
+        );
+        return;
+      }
+
+      const exchangeRes = await exchangeStravaAuthCode(code, clientId, clientSecret);
+      if (!exchangeRes.success || !exchangeRes.accessToken) {
+        Alert.alert('Strava-fel', exchangeRes.message);
+        return;
+      }
+
+      const accessToken = exchangeRes.accessToken;
+      const athleteName = exchangeRes.athlete
+        ? `${exchangeRes.athlete.firstname || ''} ${exchangeRes.athlete.lastname || ''}`.trim()
+        : undefined;
+      await persistConfig((c) => ({
+        ...c,
+        strava: {
+          ...(c.strava ?? DEFAULT_STRAVA_CONFIG),
+          enabled: true,
+          autoSync: true,
+          accessToken,
+          refreshToken: exchangeRes.refreshToken,
+          expiresAt: exchangeRes.expiresAt,
+          athleteName,
+          athleteId: exchangeRes.athlete?.id,
+        },
+      }));
+      await refresh();
+      Alert.alert('Strava ansluten! 🎉', `Välkommen, ${athleteName || 'löpare'}!`);
     } catch (err: unknown) {
       console.warn('Strava OAuth session error:', err);
+      Alert.alert(
+        'Strava-anslutning misslyckades',
+        err instanceof Error ? err.message : 'Okänt fel vid anslutning till Strava.'
+      );
     } finally {
       setTestingId(null);
     }
@@ -207,17 +236,18 @@ export function IntegrationsScreen() {
     setTestingId('strava');
     try {
       const res = await testStravaConnection(stravaConfig.accessToken);
-      if (res.success && res.athlete) {
-        const athleteName = `${res.athlete.firstname || ''} ${res.athlete.lastname || ''}`.trim() || `ID: ${res.athlete.id}`;
-        await persistConfig({
-          ...config,
+      const athlete = res.success ? res.athlete : undefined;
+      if (athlete) {
+        const athleteName = `${athlete.firstname || ''} ${athlete.lastname || ''}`.trim() || `ID: ${athlete.id}`;
+        await persistConfig((c) => ({
+          ...c,
           strava: {
-            ...stravaConfig,
+            ...(c.strava ?? DEFAULT_STRAVA_CONFIG),
             enabled: true,
             athleteName,
-            athleteId: res.athlete.id,
+            athleteId: athlete.id,
           },
-        });
+        }));
       }
       await refresh();
       Alert.alert(res.success ? 'Strava ansluten! 🎉' : 'Strava-fel', res.message);
@@ -227,12 +257,12 @@ export function IntegrationsScreen() {
   };
 
   const handleDisconnectStrava = async () => {
-    await persistConfig({
-      ...config,
+    await persistConfig((c) => ({
+      ...c,
       strava: {
         ...DEFAULT_STRAVA_CONFIG,
       },
-    });
+    }));
     await refresh();
     Alert.alert('Frånkopplad', 'Strava-anslutningen har tagits bort.');
   };
@@ -363,10 +393,10 @@ export function IntegrationsScreen() {
                   <Switch
                     value={stravaConfig.autoSync}
                     onValueChange={(v) =>
-                      persistConfig({
-                        ...config,
-                        strava: { ...stravaConfig, autoSync: v },
-                      })
+                      persistConfig((c) => ({
+                        ...c,
+                        strava: { ...(c.strava ?? DEFAULT_STRAVA_CONFIG), autoSync: v },
+                      }))
                     }
                     trackColor={{ false: colors.border, true: '#FC4C02' }}
                     thumbColor={stravaConfig.autoSync ? '#FFFFFF' : colors.textMuted}
@@ -416,14 +446,16 @@ export function IntegrationsScreen() {
                   secureTextEntry
                   value={stravaConfig.accessToken}
                   onChangeText={(text) =>
-                    persistConfig({
-                      ...config,
+                    persistConfig((c) => ({
+                      ...c,
                       strava: {
-                        ...stravaConfig,
+                        ...(c.strava ?? DEFAULT_STRAVA_CONFIG),
                         accessToken: text,
+                        // A pasted token's expiry is unknown; refresh happens on a 401 instead.
+                        expiresAt: undefined,
                         enabled: Boolean(text.trim()),
                       },
-                    })
+                    }))
                   }
                 />
 
@@ -436,10 +468,10 @@ export function IntegrationsScreen() {
                   autoCorrect={false}
                   value={stravaConfig.clientId || ''}
                   onChangeText={(text) =>
-                    persistConfig({
-                      ...config,
-                      strava: { ...stravaConfig, clientId: text },
-                    })
+                    persistConfig((c) => ({
+                      ...c,
+                      strava: { ...(c.strava ?? DEFAULT_STRAVA_CONFIG), clientId: text },
+                    }))
                   }
                 />
 
@@ -453,10 +485,10 @@ export function IntegrationsScreen() {
                   secureTextEntry
                   value={stravaConfig.clientSecret || ''}
                   onChangeText={(text) =>
-                    persistConfig({
-                      ...config,
-                      strava: { ...stravaConfig, clientSecret: text },
-                    })
+                    persistConfig((c) => ({
+                      ...c,
+                      strava: { ...(c.strava ?? DEFAULT_STRAVA_CONFIG), clientSecret: text },
+                    }))
                   }
                 />
 
@@ -500,7 +532,7 @@ export function IntegrationsScreen() {
           </View>
           <Switch
             value={config.autoSyncOnComplete}
-            onValueChange={(v) => persistConfig({ ...config, autoSyncOnComplete: v })}
+            onValueChange={(v) => persistConfig((c) => ({ ...c, autoSyncOnComplete: v }))}
             trackColor={{ false: colors.border, true: colors.primaryDark }}
             thumbColor={config.autoSyncOnComplete ? colors.primary : colors.textMuted}
           />
@@ -521,7 +553,7 @@ export function IntegrationsScreen() {
           autoCapitalize="none"
           autoCorrect={false}
           value={config.restApiBaseUrl}
-          onChangeText={(text) => persistConfig({ ...config, restApiBaseUrl: text })}
+          onChangeText={(text) => persistConfig((c) => ({ ...c, restApiBaseUrl: text }))}
         />
 
         <TextInput
@@ -532,7 +564,7 @@ export function IntegrationsScreen() {
           autoCorrect={false}
           secureTextEntry
           value={config.restApiKey}
-          onChangeText={(text) => persistConfig({ ...config, restApiKey: text })}
+          onChangeText={(text) => persistConfig((c) => ({ ...c, restApiKey: text }))}
         />
 
         <Pressable
@@ -551,7 +583,7 @@ export function IntegrationsScreen() {
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Webhooks</Text>
         <Text style={styles.helperText}>
-          Prenumererar på workout.completed & workout.deleted med headers X-Run4fun-Event och X-Run4fun-Secret.
+          Prenumererar på workout.completed & workout.deleted med headers X-Run4fun-Event och X-Run4fun-Signature (HMAC-SHA256 av body med din hemlighet).
         </Text>
 
         {config.webhooks.map((wh) => (
