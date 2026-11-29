@@ -110,7 +110,7 @@ export function HistoryScreen({
               style={styles.card}
               onPress={() => onSelectWorkout(item)}
               accessibilityRole="button"
-              accessibilityLabel={`${item.title}, ${meta.label}, ${dateStr}, ${formatDistance(item.distanceMeters, units)} ${units}, ${formatDuration(item.durationSeconds)}${item.stravaSyncedAt ? ', uppladdat till Strava' : ''}`}
+              accessibilityLabel={`${item.title}, ${meta.label}, ${dateStr}, ${formatDistance(item.distanceMeters, units)} ${units}, ${formatDuration(item.durationSeconds)}${item.roburformaSyncedAt ? ', loggat i RoburformaAI' : ''}`}
               accessibilityHint="Öppnar passets detaljer"
             >
               <RoutePreviewSvg route={item.route} color={meta.color} size={66} />
@@ -120,14 +120,13 @@ export function HistoryScreen({
                     {item.title}
                   </Text>
                   <View style={styles.badgeRow}>
-                    {item.stravaSyncedAt && (
-                      <View style={styles.stravaMiniBadge}>
-                        <Ionicons name="flame" size={12} color="#FFFFFF" />
-                        <Text style={styles.stravaMiniText}>Strava</Text>
-                      </View>
-                    )}
-                    {item.syncedAt && (
-                      <Ionicons name="cloud-done-outline" size={16} color={colors.teal} />
+                    {item.roburformaSyncedAt && (
+                      <Ionicons
+                        name="cloud-done-outline"
+                        size={16}
+                        color={colors.teal}
+                        accessibilityLabel="Loggat i RoburformaAI"
+                      />
                     )}
                   </View>
                 </View>
@@ -247,20 +246,6 @@ const createStyles = (colors: Palette) =>
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-  },
-  stravaMiniBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: '#FC4C02',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  stravaMiniText: {
-    color: '#FFFFFF',
-    fontSize: 10,
-    fontWeight: '800',
   },
   cardTitle: {
     color: colors.text,

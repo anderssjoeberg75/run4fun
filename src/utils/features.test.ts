@@ -1,14 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
 import { GeoPoint, Workout } from '../types/workout';
 import { formatDistance, formatPaceForUnit, paceForUnit, speedForUnit } from './units';
 import { buildSplitAnnouncement, completedUnits, spokenDuration } from './coach';
 import { bestEffortSeconds, computeSummaryStats, startOfWeek } from './stats';
 import { isMoving } from './geo';
 import { buildBackup, parseBackup } from '../services/backup';
-import { isRetryableStatus, signWebhookBody } from '../services/integrations';
-import { deliveryBackoffMs } from '../storage/workoutRepository';
 
 const LAT_PER_10M = 0.0000899;
 const at = (meters: number, seconds: number, extra: Partial<GeoPoint> = {}): GeoPoint => ({
@@ -128,21 +125,3 @@ describe('backup', () => {
   });
 });
 
-describe('delivery reliability', () => {
-  it('signs with a timestamp so receivers can reject replays', () => {
-    const header = signWebhookBody('s3cret', '{"a":1}', 1700000000);
-    const expected = createHmac('sha256', 's3cret').update('1700000000.{"a":1}').digest('hex');
-    assert.equal(header, `t=1700000000,sha256=${expected}`);
-  });
-
-  it('retries only temporary failures with capped exponential backoff', () => {
-    assert.equal(isRetryableStatus(null), true);
-    assert.equal(isRetryableStatus(503), true);
-    assert.equal(isRetryableStatus(429), true);
-    assert.equal(isRetryableStatus(400), false);
-    assert.equal(isRetryableStatus(401), false);
-    assert.equal(deliveryBackoffMs(0), 30_000);
-    assert.equal(deliveryBackoffMs(1), 60_000);
-    assert.equal(deliveryBackoffMs(20), 6 * 60 * 60 * 1000);
-  });
-});

@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
-  Linking,
   Modal,
   Pressable,
   ScrollView,
@@ -31,8 +30,7 @@ interface WorkoutDetailModalProps {
   workout: Workout | null;
   onClose: () => void;
   onDelete: (id: string) => void;
-  onSyncNow: (workout: Workout) => Promise<boolean>;
-  onSyncStrava?: (workout: Workout) => Promise<{ success: boolean; message: string }>;
+  onLogToRoburforma: (workout: Workout) => Promise<{ success: boolean; message: string }>;
   onUpdate: (workout: Workout, edits: WorkoutEdits) => Promise<void>;
 }
 
@@ -42,15 +40,13 @@ export function WorkoutDetailModal({
   workout,
   onClose,
   onDelete,
-  onSyncNow,
-  onSyncStrava,
+  onLogToRoburforma,
   onUpdate,
 }: WorkoutDetailModalProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { units } = useSettings().settings;
   const [syncing, setSyncing] = useState(false);
-  const [stravaSyncing, setStravaSyncing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<WorkoutEdits>({ title: '', activityType: 'run', notes: '' });
 
@@ -98,39 +94,14 @@ export function WorkoutDetailModal({
     }
   };
 
-  const handleSync = async () => {
+  const handleLogToRoburforma = async () => {
     setSyncing(true);
     try {
-      const ok = await onSyncNow(workout);
-      Alert.alert(
-        ok ? 'Synkat!' : 'Ingen mottagare svarade',
-        ok
-          ? 'Passet skickades till dina aktiva integrationer.'
-          : 'Kontrollera dina webhooks eller REST API under fliken Integrationer. Tillfälliga fel försöks igen automatiskt.'
-      );
+      const res = await onLogToRoburforma(workout);
+      Alert.alert(res.success ? 'Loggat i RoburformaAI! 🏃' : 'Kunde inte logga passet', res.message);
     } finally {
       setSyncing(false);
     }
-  };
-
-  const handleStravaSync = async () => {
-    if (!onSyncStrava) return;
-    setStravaSyncing(true);
-    try {
-      const res = await onSyncStrava(workout);
-      Alert.alert(
-        res.success ? 'Uppladdad till Strava! 🏃‍♂️' : 'Strava-fel',
-        res.message
-      );
-    } finally {
-      setStravaSyncing(false);
-    }
-  };
-
-  const handleOpenStrava = () => {
-    Linking.openURL(`https://www.strava.com/activities/${workout.stravaActivityId}`).catch(() =>
-      Alert.alert('Kunde inte öppna Strava', 'Länken till aktiviteten kunde inte öppnas.')
-    );
   };
 
   const handleDelete = () => {
@@ -145,50 +116,6 @@ export function WorkoutDetailModal({
         },
       },
     ]);
-  };
-
-  const renderStravaAction = () => {
-    if (!onSyncStrava) return null;
-    if (workout.stravaActivityId) {
-      return (
-        <Pressable
-          style={[styles.actionBtn, styles.stravaBtn]}
-          onPress={handleOpenStrava}
-          accessibilityRole="link"
-          accessibilityLabel="Öppna aktiviteten i Strava"
-        >
-          <Ionicons name="open-outline" size={18} color="#FFFFFF" />
-          <Text style={styles.stravaBtnText}>Öppna i Strava</Text>
-        </Pressable>
-      );
-    }
-    if (workout.stravaSyncedAt) {
-      // Uploaded, but Strava has not (yet) reported the activity id: avoid a duplicate upload.
-      return (
-        <View
-          style={[styles.actionBtn, styles.stravaBtn, styles.disabledBtn]}
-          accessible
-          accessibilityLabel="Passet är redan uppladdat till Strava"
-        >
-          <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" />
-          <Text style={styles.stravaBtnText}>Uppladdat till Strava ✓</Text>
-        </View>
-      );
-    }
-    return (
-      <Pressable
-        style={[styles.actionBtn, styles.stravaBtn]}
-        onPress={handleStravaSync}
-        disabled={stravaSyncing}
-        accessibilityRole="button"
-        accessibilityState={{ busy: stravaSyncing }}
-      >
-        <Ionicons name="flame" size={18} color="#FFFFFF" />
-        <Text style={styles.stravaBtnText}>
-          {stravaSyncing ? 'Skickar till Strava…' : 'Ladda upp till Strava'}
-        </Text>
-      </Pressable>
-    );
   };
 
   return (
@@ -335,22 +262,24 @@ export function WorkoutDetailModal({
           )}
 
           <View style={styles.actions}>
-            {renderStravaAction()}
-
             <Pressable
-              style={[styles.actionBtn, styles.primaryBtn]}
-              onPress={handleSync}
-              disabled={syncing}
+              style={[styles.actionBtn, styles.primaryBtn, workout.roburformaSyncedAt && styles.disabledBtn]}
+              onPress={handleLogToRoburforma}
+              disabled={syncing || Boolean(workout.roburformaSyncedAt)}
               accessibilityRole="button"
-              accessibilityState={{ busy: syncing }}
+              accessibilityState={{ busy: syncing, disabled: Boolean(workout.roburformaSyncedAt) }}
             >
-              <Ionicons name="cloud-upload-outline" size={18} color={colors.primaryInk} />
+              <Ionicons
+                name={workout.roburformaSyncedAt ? 'checkmark-circle' : 'cloud-upload-outline'}
+                size={18}
+                color={colors.primaryInk}
+              />
               <Text style={styles.primaryBtnText}>
                 {syncing
                   ? 'Skickar…'
-                  : workout.syncedAt
-                    ? 'Skicka igen (Synkad)'
-                    : 'Skicka till integrationer'}
+                  : workout.roburformaSyncedAt
+                    ? 'Loggat i RoburformaAI ✓'
+                    : 'Logga i RoburformaAI'}
               </Text>
             </Pressable>
 
@@ -514,14 +443,6 @@ const createStyles = (colors: Palette) =>
   },
   primaryBtnText: {
     color: colors.primaryInk,
-    fontWeight: '800',
-    fontSize: 15,
-  },
-  stravaBtn: {
-    backgroundColor: '#FC4C02',
-  },
-  stravaBtnText: {
-    color: '#FFFFFF',
     fontWeight: '800',
     fontSize: 15,
   },

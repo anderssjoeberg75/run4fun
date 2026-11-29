@@ -1,23 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Workout } from './src/types/workout';
 import { Palette } from './src/theme';
 import { SettingsProvider, useSettings, useTheme } from './src/context/SettingsContext';
-import {
-  loadIntegrationConfig,
-  localWorkoutRepository,
-} from './src/storage/workoutRepository';
-import { dispatchWorkoutEvent } from './src/services/integrations';
-import { uploadWorkoutToStrava } from './src/services/strava';
-import { processDeliveryQueue, syncCompletedWorkout } from './src/services/deliveryQueue';
+import { loadRoburformaAccount, localWorkoutRepository } from './src/storage/workoutRepository';
+import { logWorkoutToRoburforma } from './src/services/roburforma';
 import { estimateCalories } from './src/utils/geo';
 import { TrackScreen } from './src/screens/TrackScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
 import { StatsScreen } from './src/screens/StatsScreen';
-import { IntegrationsScreen } from './src/screens/IntegrationsScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { WorkoutDetailModal, WorkoutEdits } from './src/components/WorkoutDetailModal';
 import { useLocationTracker } from './src/hooks/useLocationTracker';
@@ -25,7 +19,7 @@ import { useWorkoutFeedback } from './src/hooks/useWorkoutFeedback';
 import { usePlannedSessionCoach } from './src/hooks/usePlannedSessionCoach';
 import { PlannedSession } from './src/services/roburforma';
 
-type TabKey = 'track' | 'history' | 'stats' | 'integrations' | 'settings';
+type TabKey = 'track' | 'history' | 'stats' | 'settings';
 
 const TABS: {
   key: TabKey;
@@ -36,17 +30,26 @@ const TABS: {
   { key: 'track', label: 'Spåra', icon: 'navigate-outline', activeIcon: 'navigate' },
   { key: 'history', label: 'Historik', icon: 'list-outline', activeIcon: 'list' },
   { key: 'stats', label: 'Statistik', icon: 'bar-chart-outline', activeIcon: 'bar-chart' },
-  {
-    key: 'integrations',
-    label: 'API / Hooks',
-    icon: 'git-network-outline',
-    activeIcon: 'git-network',
-  },
   { key: 'settings', label: 'Inställningar', icon: 'settings-outline', activeIcon: 'settings' },
 ];
 
-/** How often the retry queue is checked while the app is open. */
-const QUEUE_INTERVAL_MS = 60_000;
+/** Sends a workout to RoburformaAI if the user is signed in. Returns the result message. */
+async function logToRoburforma(
+  workout: Workout,
+  { onlyIfAutoLog }: { onlyIfAutoLog: boolean }
+): Promise<{ success: boolean; message: string; updated?: Workout | null }> {
+  const account = await loadRoburformaAccount();
+  if (!account) {
+    return { success: false, message: 'Logga in på RoburformaAI under Inställningar först.' };
+  }
+  if (onlyIfAutoLog && !account.autoLog) return { success: false, message: 'Automatisk loggning är av.' };
+  const res = await logWorkoutToRoburforma(account, workout);
+  if (!res.success) return res;
+  const updated = await localWorkoutRepository.patch(workout.id, {
+    roburformaSyncedAt: new Date().toISOString(),
+  });
+  return { ...res, updated };
+}
 
 export default function App() {
   return (
@@ -85,72 +88,25 @@ function AppContent() {
     };
   }, []);
 
-  // Retry failed integration deliveries: at launch, when returning to the app, and periodically.
-  useEffect(() => {
-    const run = () => {
-      processDeliveryQueue()
-        .then((r) => (r.delivered > 0 ? reloadWorkouts() : undefined))
-        .catch((err: unknown) => console.warn('Delivery queue failed:', err));
-    };
-    run();
-    const timer = setInterval(run, QUEUE_INTERVAL_MS);
-    const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active') run();
-    });
-    return () => {
-      clearInterval(timer);
-      sub.remove();
-    };
-  }, [reloadWorkouts]);
-
-  /** Saves locally and returns as soon as the workout is safe; syncing continues in the background. */
+  /** Saves locally and returns as soon as the workout is safe; logging continues in the background. */
   const handleWorkoutComplete = useCallback(
     async (workout: Workout) => {
       await localWorkoutRepository.save(workout);
       await reloadWorkouts();
-      syncCompletedWorkout(workout)
-        .then(reloadWorkouts)
+      logToRoburforma(workout, { onlyIfAutoLog: true })
+        .then((res) => (res.success ? reloadWorkouts() : undefined))
         .catch((err: unknown) => {
-          console.warn('Background sync failed:', err);
+          console.warn('RoburformaAI logging failed:', err);
         });
     },
     [reloadWorkouts]
   );
 
-  const handleSyncWorkoutNow = useCallback(
-    async (workout: Workout): Promise<boolean> => {
-      const result = await dispatchWorkoutEvent('workout.completed', workout);
-      if (result.anySuccess) {
-        const synced = await localWorkoutRepository.patch(workout.id, {
-          syncedAt: new Date().toISOString(),
-        });
-        if (synced) setSelectedWorkout(synced);
-        await reloadWorkouts();
-      }
-      return result.anySuccess;
-    },
-    [reloadWorkouts]
-  );
-
-  const handleSyncStravaNow = useCallback(
+  const handleLogToRoburforma = useCallback(
     async (workout: Workout): Promise<{ success: boolean; message: string }> => {
-      const config = await loadIntegrationConfig();
-      if (!config.strava?.enabled || !config.strava?.accessToken) {
-        return {
-          success: false,
-          message: 'Strava är inte aktiverat. Konfigurera din token under fliken Integrationer.',
-        };
-      }
-      const res = await uploadWorkoutToStrava(workout, config.strava);
-      if (res.success) {
-        const synced = await localWorkoutRepository.patch(workout.id, {
-          stravaSyncedAt: new Date().toISOString(),
-          stravaUploadId: res.uploadId ?? null,
-          stravaActivityId: res.activityId ?? null,
-        });
-        if (synced) setSelectedWorkout(synced);
-        await reloadWorkouts();
-      }
+      const res = await logToRoburforma(workout, { onlyIfAutoLog: false });
+      if (res.updated) setSelectedWorkout(res.updated);
+      if (res.success) await reloadWorkouts();
       return res;
     },
     [reloadWorkouts]
@@ -158,17 +114,10 @@ function AppContent() {
 
   const handleDeleteWorkout = useCallback(
     async (id: string) => {
-      const target = workouts.find((w) => w.id === id);
       await localWorkoutRepository.remove(id);
       await reloadWorkouts();
-      if (target) {
-        const config = await loadIntegrationConfig();
-        if (config.autoSyncOnComplete) {
-          await dispatchWorkoutEvent('workout.deleted', target, config);
-        }
-      }
     },
-    [reloadWorkouts, workouts]
+    [reloadWorkouts]
   );
 
   const handleUpdateWorkout = useCallback(
@@ -216,7 +165,6 @@ function AppContent() {
             />
           )}
           {activeTab === 'stats' && <StatsScreen workouts={workouts} />}
-          {activeTab === 'integrations' && <IntegrationsScreen />}
           {activeTab === 'settings' && (
             <SettingsScreen workouts={workouts} onWorkoutsImported={reloadWorkouts} />
           )}
@@ -257,8 +205,7 @@ function AppContent() {
           workout={selectedWorkout}
           onClose={() => setSelectedWorkout(null)}
           onDelete={handleDeleteWorkout}
-          onSyncNow={handleSyncWorkoutNow}
-          onSyncStrava={handleSyncStravaNow}
+          onLogToRoburforma={handleLogToRoburforma}
           onUpdate={handleUpdateWorkout}
         />
       </SafeAreaView>

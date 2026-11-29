@@ -16,6 +16,7 @@ import { useSettings, useTheme } from '../context/SettingsContext';
 import { localWorkoutRepository } from '../storage/workoutRepository';
 import { exportBackup, pickBackup } from '../services/backup';
 import { METERS_PER_UNIT } from '../utils/units';
+import { RoburformaLoginCard } from '../components/RoburformaLoginCard';
 
 interface SettingsScreenProps {
   workouts: Workout[];
@@ -192,6 +193,8 @@ export function SettingsScreen({ workouts, onWorkoutsImported }: SettingsScreenP
         Inställningar
       </Text>
 
+      <RoburformaLoginCard />
+
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Profil & mål</Text>
         <NumberRow
@@ -268,8 +271,8 @@ export function SettingsScreen({ workouts, onWorkoutsImported }: SettingsScreenP
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Backup</Text>
         <Text style={styles.helper}>
-          Exportera alla pass som en JSON-fil, eller återställ från en tidigare backup. API-nycklar
-          och tokens ingår aldrig.
+          Exportera alla pass som en JSON-fil, eller återställ från en tidigare backup. Inloggningen
+          till RoburformaAI ingår aldrig.
         </Text>
         <View style={styles.buttonRow}>
           <Pressable

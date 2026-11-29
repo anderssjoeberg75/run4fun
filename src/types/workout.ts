@@ -32,83 +32,23 @@ export interface Workout {
   route: GeoPoint[];
   splits: KilometerSplit[];
   notes?: string;
-  syncedAt?: string | null;
-  stravaActivityId?: number | string | null;
-  stravaUploadId?: number | string | null;
-  stravaSyncedAt?: string | null;
   /** Set when the workout was run from a RoburformaAI planned session. */
   plannedSessionId?: string | null;
+  /** When the workout was logged in RoburformaAI. */
   roburformaSyncedAt?: string | null;
 }
 
-export interface WebhookEndpoint {
-  id: string;
-  name: string;
-  url: string;
-  secret?: string;
-  enabled: boolean;
-  events: IntegrationEventType[];
-}
-
-export type IntegrationEventType =
-  | 'workout.completed'
-  | 'workout.deleted'
-  | 'ping'
-  | 'strava.upload'
-  | 'strava.test'
-  | 'roburforma.log';
-
-export interface StravaConfig {
-  enabled: boolean;
-  accessToken: string;
-  refreshToken?: string;
-  clientId?: string;
-  clientSecret?: string;
-  /** Access token expiry as Unix seconds (from Strava OAuth). */
-  expiresAt?: number;
-  athleteName?: string;
-  athleteId?: number;
-  autoSync: boolean;
-}
-
-export interface RoburformaConfig {
-  enabled: boolean;
-  /** Base URL of the RoburformaAI server, e.g. https://app.roburformaai.app */
+export interface RoburformaAccount {
+  /** E-mail the user signed in with (shown in the UI only). */
+  email: string;
+  /** Base URL of the RoburformaAI server. */
   baseUrl: string;
-  /** Personal external API key (hck_...). Stored in SecureStore, never in AsyncStorage. */
+  /** Personal API key (hck_...) minted at login. Stored in SecureStore only. */
   apiKey: string;
-  /** Log finished workouts back to RoburformaAI (needs a key with the 'write' scope). */
+  /** ISO timestamp when the key expires and the user must sign in again. */
+  expiresAt?: string;
+  /** Log finished workouts back to RoburformaAI. */
   autoLog: boolean;
-}
-
-export interface IntegrationConfig {
-  restApiBaseUrl: string;
-  restApiKey: string;
-  autoSyncOnComplete: boolean;
-  webhooks: WebhookEndpoint[];
-  strava?: StravaConfig;
-  roburforma?: RoburformaConfig;
-}
-
-export interface IntegrationDeliveryLog {
-  id: string;
-  timestamp: string;
-  targetName: string;
-  targetUrl: string;
-  event: IntegrationEventType;
-  statusCode: number | null;
-  success: boolean;
-  message: string;
-  workoutId?: string;
-}
-
-export interface IntegrationEventEnvelope<T = unknown> {
-  id: string;
-  event: IntegrationEventType;
-  source: 'run4fun';
-  version: '1.0';
-  timestamp: string;
-  data: T;
 }
 
 export const ACTIVITY_META: Record<

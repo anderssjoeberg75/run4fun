@@ -433,7 +433,6 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
       elevationGainMeters: calculateElevationGain(route),
       route,
       splits: calculateSplits(route),
-      syncedAt: null,
     };
 
     discard();

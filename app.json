@@ -48,8 +48,7 @@
           "isIosBackgroundLocationEnabled": true
         }
       ],
-      "expo-font",
-      "expo-web-browser"
+      "expo-font"
     ]
   }
 }
