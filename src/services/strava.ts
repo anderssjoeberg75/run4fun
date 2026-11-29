@@ -271,6 +271,8 @@ export async function uploadWorkoutToStrava(
   uploadId?: number | string;
   activityId?: number | string;
   message: string;
+  /** True when the failure is temporary (offline, timeout, 5xx/429) and worth retrying. */
+  retryable?: boolean;
 }> {
   if (!config.enabled || !config.accessToken.trim()) {
     return {
@@ -374,6 +376,7 @@ export async function uploadWorkoutToStrava(
     return {
       success: false,
       message: failMessage,
+      retryable: res.status === 408 || res.status === 429 || res.status >= 500,
     };
   } catch (err: unknown) {
     const errorText =
@@ -400,6 +403,7 @@ export async function uploadWorkoutToStrava(
     return {
       success: false,
       message: errorText,
+      retryable: true,
     };
   } finally {
     clearTimeout(timer);

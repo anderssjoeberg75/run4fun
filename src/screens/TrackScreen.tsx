@@ -1,4 +1,4 @@
-import React, { useRef } from 'react';
+import React, { useMemo, useRef } from 'react';
 import {
   Alert,
   Pressable,
@@ -10,10 +10,12 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ACTIVITY_META, ActivityType, Workout } from '../types/workout';
-import { colors } from '../theme';
+import { Palette } from '../theme';
+import { useSettings, useTheme } from '../context/SettingsContext';
 import { TrackerState } from '../hooks/useLocationTracker';
 import { RouteMap } from '../components/RouteMap';
-import { formatDistanceKm, formatDuration, formatPace } from '../utils/geo';
+import { formatDuration } from '../utils/geo';
+import { formatDistance, formatPaceForUnit } from '../utils/units';
 
 interface TrackScreenProps {
   tracker: TrackerState;
@@ -23,6 +25,10 @@ interface TrackScreenProps {
 const ACTIVITIES: ActivityType[] = ['run', 'trail', 'walk', 'cycle'];
 
 export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { units } = useSettings().settings;
+  const unitUpper = units.toUpperCase();
   const activeMeta = ACTIVITY_META[tracker.activityType];
   // Guards against a double tap building and saving the same workout twice.
   const finishingRef = useRef(false);
@@ -44,7 +50,7 @@ export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
       }
       Alert.alert(
         'Pass sparat!',
-        `${workout.title} — ${formatDistanceKm(workout.distanceMeters)} km på ${formatDuration(workout.durationSeconds)}.`
+        `${workout.title} — ${formatDistance(workout.distanceMeters, units)} ${units} på ${formatDuration(workout.durationSeconds)}.`
       );
     } finally {
       finishingRef.current = false;
@@ -62,10 +68,14 @@ export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
     <ScrollView contentContainerStyle={styles.container}>
       <View style={styles.topRow}>
         <View>
-          <Text style={styles.brand}>Run4fun</Text>
-          <Text style={styles.subtitle}>
+          <Text style={styles.brand} accessibilityRole="header">
+            Run4fun
+          </Text>
+          <Text style={styles.subtitle} accessibilityLiveRegion="polite">
             {tracker.status === 'tracking'
-              ? 'Spårar live…'
+              ? tracker.autoPaused
+                ? 'Auto-pausad – fortsätter när du rör dig'
+                : 'Spårar live…'
               : tracker.status === 'paused'
                 ? 'Pausad'
                 : 'Redo för nästa pass'}
@@ -77,6 +87,7 @@ export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
           <Switch
             value={tracker.simulationMode}
             onValueChange={tracker.setSimulationMode}
+            accessibilityLabel="GPS-simulator"
             disabled={tracker.status !== 'idle'}
             trackColor={{ false: colors.border, true: colors.primaryDark }}
             thumbColor={tracker.simulationMode ? colors.primary : colors.textMuted}
@@ -93,6 +104,9 @@ export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
               <Pressable
                 key={type}
                 onPress={() => tracker.setActivityType(type)}
+                accessibilityRole="radio"
+                accessibilityState={{ selected }}
+                accessibilityLabel={meta.label}
                 style={[
                   styles.activityChip,
                   selected && {
@@ -131,7 +145,11 @@ export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
       />
 
       {/* Big Runkeeper-style HUD */}
-      <View style={styles.hudCard}>
+      <View
+        style={styles.hudCard}
+        accessible
+        accessibilityLabel={`Tid ${formatDuration(tracker.elapsedSeconds)}, distans ${formatDistance(tracker.distanceMeters, units)} ${units}, tempo ${formatPaceForUnit(tracker.currentPaceSecondsPerKm, units)}, snittempo ${formatPaceForUnit(tracker.avgPaceSecondsPerKm, units)} per ${units}`}
+      >
         <View style={styles.hudPrimary}>
           <Text style={styles.hudLabel}>TID</Text>
           <Text style={styles.hudBigValue}>
@@ -143,23 +161,23 @@ export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
 
         <View style={styles.hudMetricsRow}>
           <View style={styles.hudMetric}>
-            <Text style={styles.hudLabel}>DISTANS (KM)</Text>
+            <Text style={styles.hudLabel}>DISTANS ({unitUpper})</Text>
             <Text style={styles.hudValue}>
-              {formatDistanceKm(tracker.distanceMeters)}
+              {formatDistance(tracker.distanceMeters, units)}
             </Text>
           </View>
 
           <View style={styles.hudMetric}>
-            <Text style={styles.hudLabel}>TEMPO (/KM)</Text>
+            <Text style={styles.hudLabel}>TEMPO (/{unitUpper})</Text>
             <Text style={styles.hudValue}>
-              {formatPace(tracker.currentPaceSecondsPerKm)}
+              {formatPaceForUnit(tracker.currentPaceSecondsPerKm, units)}
             </Text>
           </View>
 
           <View style={styles.hudMetric}>
-            <Text style={styles.hudLabel}>SNITT (/KM)</Text>
+            <Text style={styles.hudLabel}>SNITT (/{unitUpper})</Text>
             <Text style={styles.hudValue}>
-              {formatPace(tracker.avgPaceSecondsPerKm)}
+              {formatPaceForUnit(tracker.avgPaceSecondsPerKm, units)}
             </Text>
           </View>
         </View>
@@ -171,6 +189,8 @@ export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
           <Pressable
             style={[styles.mainBtn, { backgroundColor: activeMeta.color }]}
             onPress={tracker.start}
+            accessibilityRole="button"
+            accessibilityLabel={`Starta ${activeMeta.label}`}
           >
             <Ionicons name="play" size={24} color={colors.primaryInk} />
             <Text style={styles.mainBtnText}>Starta {activeMeta.label}</Text>
@@ -182,6 +202,8 @@ export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
             <Pressable
               style={[styles.mainBtn, { backgroundColor: colors.warning, flex: 1 }]}
               onPress={tracker.pause}
+              accessibilityRole="button"
+              accessibilityLabel="Pausa passet"
             >
               <Ionicons name="pause" size={22} color={colors.primaryInk} />
               <Text style={styles.mainBtnText}>Pausa</Text>
@@ -189,6 +211,8 @@ export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
             <Pressable
               style={[styles.mainBtn, { backgroundColor: colors.danger, flex: 1 }]}
               onPress={handleFinish}
+              accessibilityRole="button"
+              accessibilityLabel="Avsluta och spara passet"
             >
               <Ionicons name="stop" size={22} color={colors.primaryInk} />
               <Text style={[styles.mainBtnText, { color: colors.primaryInk }]}>Avsluta</Text>
@@ -201,12 +225,16 @@ export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
             <Pressable
               style={[styles.iconBtn, { borderColor: colors.danger }]}
               onPress={handleDiscard}
+              accessibilityRole="button"
+              accessibilityLabel="Kasta passet"
             >
               <Ionicons name="trash-outline" size={22} color={colors.danger} />
             </Pressable>
             <Pressable
               style={[styles.mainBtn, { backgroundColor: colors.primary, flex: 1 }]}
               onPress={tracker.resume}
+              accessibilityRole="button"
+              accessibilityLabel="Fortsätt passet"
             >
               <Ionicons name="play" size={22} color={colors.primaryInk} />
               <Text style={styles.mainBtnText}>Fortsätt</Text>
@@ -214,6 +242,8 @@ export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
             <Pressable
               style={[styles.mainBtn, { backgroundColor: colors.teal, flex: 1 }]}
               onPress={handleFinish}
+              accessibilityRole="button"
+              accessibilityLabel="Spara passet"
             >
               <Ionicons name="checkmark" size={22} color={colors.primaryInk} />
               <Text style={styles.mainBtnText}>Spara</Text>
@@ -225,7 +255,8 @@ export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: Palette) =>
+  StyleSheet.create({
   container: {
     padding: 18,
     gap: 14,

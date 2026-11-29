@@ -6,11 +6,15 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "Run4fun använder din plats för att spåra distans, tempo och rutt under dina träningspass."
+        "NSLocationWhenInUseUsageDescription": "Run4fun använder din plats för att spåra distans, tempo och rutt under dina träningspass.",
+        "UIBackgroundModes": [
+          "location",
+          "audio"
+        ]
       }
     },
     "android": {

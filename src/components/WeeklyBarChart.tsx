@@ -1,21 +1,28 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Rect, Text as SvgText } from 'react-native-svg';
 import { WeeklyBucket } from '../utils/stats';
-import { colors } from '../theme';
+import { Palette } from '../theme';
+import { useSettings, useTheme } from '../context/SettingsContext';
+import { METERS_PER_UNIT } from '../utils/units';
 
 interface WeeklyBarChartProps {
   buckets: WeeklyBucket[];
 }
 
 export function WeeklyBarChart({ buckets }: WeeklyBarChartProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
   const width = 320;
   const height = 150;
   const chartTop = 20;
   const chartBottom = 120;
   const chartHeight = chartBottom - chartTop;
 
-  const maxKm = Math.max(5, ...buckets.map((b) => b.distanceKm));
+  const { units } = useSettings().settings;
+  const kmToUnit = 1000 / METERS_PER_UNIT[units];
+  const values = buckets.map((b) => b.distanceKm * kmToUnit);
+  const maxValue = Math.max(5, ...values);
   const barSlot = width / Math.max(1, buckets.length);
   const barWidth = Math.min(28, barSlot * 0.55);
 
@@ -23,12 +30,17 @@ export function WeeklyBarChart({ buckets }: WeeklyBarChartProps) {
     <View style={styles.card}>
       <View style={styles.header}>
         <Text style={styles.title}>Senaste 7 dagarna</Text>
-        <Text style={styles.subtitle}>Distans (km)</Text>
+        <Text style={styles.subtitle}>Distans ({units})</Text>
       </View>
 
-      <Svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`}>
+ <Svg
+        accessibilityLabel={`Distans per dag senaste veckan: ${buckets
+          .map((b, i) => `${b.label} ${values[i].toFixed(1)} ${units}`)
+          .join(', ')}`}
+        width="100%" height={height} viewBox={`0 0 ${width} ${height}`}>
         {buckets.map((b, idx) => {
-          const barH = Math.max(4, (b.distanceKm / maxKm) * chartHeight);
+          const value = values[idx];
+          const barH = Math.max(4, (value / maxValue) * chartHeight);
           const x = idx * barSlot + (barSlot - barWidth) / 2;
           const y = chartBottom - barH;
           const isActive = b.distanceKm > 0;
@@ -52,7 +64,7 @@ export function WeeklyBarChart({ buckets }: WeeklyBarChartProps) {
                   fontWeight="600"
                   textAnchor="middle"
                 >
-                  {b.distanceKm.toFixed(1)}
+                  {value.toFixed(1)}
                 </SvgText>
               )}
               <SvgText
@@ -72,7 +84,8 @@ export function WeeklyBarChart({ buckets }: WeeklyBarChartProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: Palette) =>
+  StyleSheet.create({
   card: {
     backgroundColor: colors.surface,
     borderRadius: 16,

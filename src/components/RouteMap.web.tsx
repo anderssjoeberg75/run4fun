@@ -1,8 +1,9 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { GeoPoint } from '../types/workout';
-import { colors } from '../theme';
+import { Palette } from '../theme';
+import { useTheme } from '../context/SettingsContext';
 
 interface RouteMapProps {
   route: GeoPoint[];
@@ -60,14 +61,20 @@ export function RouteMap({
   route,
   currentLocation,
   followUser = false,
-  strokeColor = colors.primary,
+  strokeColor: strokeColorProp,
   height = 280,
 }: RouteMapProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const strokeColor = strokeColorProp ?? colors.primary;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<any>(null);
   const polylineRef = useRef<any>(null);
   const startMarkerRef = useRef<any>(null);
   const currentMarkerRef = useRef<any>(null);
+  // Set when the user drags the map; auto-follow pauses until they tap "center".
+  const userPannedRef = useRef(false);
+  const fittedRouteLengthRef = useRef(0);
 
   const [mapReady, setMapReady] = useState(false);
   const mapElementId = useId();
@@ -122,6 +129,9 @@ export function RouteMap({
         L.control.zoom({ position: 'bottomright' }).addTo(map);
 
         mapInstanceRef.current = map;
+        map.on('dragstart', () => {
+          userPannedRef.current = true;
+        });
         setMapReady(true);
 
         // Invalidate size once rendered in DOM
@@ -202,19 +212,22 @@ export function RouteMap({
       }
 
       // Always follow user if followUser is true OR if we haven't started recording a route yet
-      if (followUser || latlngs.length === 0) {
+      if ((followUser || latlngs.length === 0) && !userPannedRef.current) {
         map.panTo(currentCoord, { animate: true, duration: 0.5 });
       }
     }
 
     // 4. If not following user and we have points, fit route to view
-    if (!followUser && latlngs.length >= 2) {
+    // (only when the route changed, so re-renders don't undo the user's zoom/pan)
+    if (!followUser && latlngs.length >= 2 && fittedRouteLengthRef.current !== latlngs.length) {
+      fittedRouteLengthRef.current = latlngs.length;
       const bounds = L.latLngBounds(latlngs);
       map.fitBounds(bounds, { padding: [30, 30], maxZoom: 17 });
     }
-  }, [route, currentLocation, followUser, strokeColor, mapReady]);
+  }, [route, currentLocation, followUser, strokeColor, mapReady, colors.emerald, colors.teal]);
 
   const handleCenterOnLocation = () => {
+    userPannedRef.current = false;
     const map = mapInstanceRef.current;
     if (map && currentLocation) {
       map.setView([currentLocation.latitude, currentLocation.longitude], 16, {
@@ -264,7 +277,8 @@ export function RouteMap({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: Palette) =>
+  StyleSheet.create({
   container: {
     width: '100%',
     borderRadius: 16,

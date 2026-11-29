@@ -1,4 +1,5 @@
-import { ActivityType, Workout } from '../types/workout';
+import { ActivityType, GeoPoint, Workout } from '../types/workout';
+import { haversineMeters } from './geo';
 
 export interface WeeklyBucket {
   label: string; // e.g. 'Mån'
@@ -21,6 +22,68 @@ export interface SummaryStats {
   fastestPaceSecondsPerKm: number | null;
   byActivity: Record<ActivityType, { count: number; distanceKm: number }>;
   last7Days: WeeklyBucket[];
+  /** Distance this calendar week (Monday–Sunday), all activities. */
+  thisWeekDistanceKm: number;
+  /** Fastest running efforts over standard distances. */
+  personalRecords: PersonalRecord[];
+}
+
+export interface PersonalRecord {
+  label: string;
+  meters: number;
+  seconds: number | null;
+  workoutId: string | null;
+  date: string | null;
+}
+
+export const RECORD_DISTANCES: { label: string; meters: number }[] = [
+  { label: '1 km', meters: 1000 },
+  { label: '5 km', meters: 5000 },
+  { label: '10 km', meters: 10000 },
+  { label: 'Halvmara', meters: 21097.5 },
+];
+
+/**
+ * Fastest moving time (seconds) to cover `distanceMeters` anywhere within the route,
+ * ignoring paused time. Returns null if the route is shorter than the distance.
+ */
+export function bestEffortSeconds(route: GeoPoint[], distanceMeters: number): number | null {
+  if (route.length < 2) return null;
+  // Cumulative moving distance and moving time per point (pauses contribute nothing)
+  const dist: number[] = [0];
+  const time: number[] = [0];
+  for (let i = 1; i < route.length; i++) {
+    const paused = route[i].segmentStart;
+    dist.push(dist[i - 1] + (paused ? 0 : haversineMeters(route[i - 1], route[i])));
+    time.push(time[i - 1] + (paused ? 0 : Math.max(0, route[i].timestamp - route[i - 1].timestamp) / 1000));
+  }
+  if (dist[dist.length - 1] < distanceMeters) return null;
+
+  let best: number | null = null;
+  let start = 0;
+  for (let end = 1; end < route.length; end++) {
+    // Move start to the last point from which the window still covers the distance
+    while (start + 1 < end && dist[end] - dist[start + 1] >= distanceMeters) start++;
+    if (dist[end] - dist[start] < distanceMeters) continue;
+
+    // Interpolate where exactly (inside segment start→start+1) the effort begins
+    const target = dist[end] - distanceMeters;
+    const segLen = dist[start + 1] - dist[start];
+    const frac = segLen > 0 ? (target - dist[start]) / segLen : 0;
+    const effortStart = time[start] + (time[start + 1] - time[start]) * frac;
+    const seconds = time[end] - effortStart;
+    if (best === null || seconds < best) best = seconds;
+  }
+  return best === null ? null : Math.round(best);
+}
+
+/** Monday 00:00 local time of the week containing `date`. */
+export function startOfWeek(date: Date): Date {
+  const d = new Date(date);
+  d.setHours(0, 0, 0, 0);
+  const daysSinceMonday = (d.getDay() + 6) % 7;
+  d.setDate(d.getDate() - daysSinceMonday);
+  return d;
 }
 
 const RUNNING_TYPES: ReadonlySet<ActivityType> = new Set<ActivityType>(['run', 'trail']);
@@ -34,7 +97,7 @@ function toDateKey(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
-export function computeSummaryStats(workouts: Workout[]): SummaryStats {
+export function computeSummaryStats(workouts: Workout[], now = new Date()): SummaryStats {
   let totalDistanceMeters = 0;
   let totalDurationSeconds = 0;
   // Pace/longest metrics only make sense for running; cycling would dominate them.
@@ -52,7 +115,6 @@ export function computeSummaryStats(workouts: Workout[]): SummaryStats {
   };
 
   // Prepare last 7 days buckets (oldest -> today)
-  const now = new Date();
   const bucketsMap = new Map<string, WeeklyBucket>();
   const last7Days: WeeklyBucket[] = [];
 
@@ -72,8 +134,29 @@ export function computeSummaryStats(workouts: Workout[]): SummaryStats {
     last7Days.push(bucket);
   }
 
+  const weekStart = startOfWeek(now).getTime();
+  let thisWeekMeters = 0;
+  const personalRecords: PersonalRecord[] = RECORD_DISTANCES.map((r) => ({
+    ...r,
+    seconds: null,
+    workoutId: null,
+    date: null,
+  }));
+
   for (const w of workouts) {
     totalDistanceMeters += w.distanceMeters;
+    if (new Date(w.startedAt).getTime() >= weekStart) thisWeekMeters += w.distanceMeters;
+    if (RUNNING_TYPES.has(w.activityType)) {
+      for (const pr of personalRecords) {
+        if (w.distanceMeters < pr.meters) continue;
+        const seconds = bestEffortSeconds(w.route, pr.meters);
+        if (seconds !== null && (pr.seconds === null || seconds < pr.seconds)) {
+          pr.seconds = seconds;
+          pr.workoutId = w.id;
+          pr.date = w.startedAt;
+        }
+      }
+    }
     totalDurationSeconds += w.durationSeconds;
     totalCalories += w.caloriesEstimate;
 
@@ -121,5 +204,7 @@ export function computeSummaryStats(workouts: Workout[]): SummaryStats {
     fastestPaceSecondsPerKm: fastestPace,
     byActivity,
     last7Days,
+    thisWeekDistanceKm: thisWeekMeters / 1000,
+    personalRecords,
   };
 }

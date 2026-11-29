@@ -32,6 +32,22 @@ jobs:
       - name: Expo Doctor check
         run: npx expo-doctor
 
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+      - name: Export web build
+        run: npx expo export --platform web --output-dir dist-web
+      - name: E2E smoke test
+        run: npm run e2e
+
   security:
     runs-on: ubuntu-latest
     steps:

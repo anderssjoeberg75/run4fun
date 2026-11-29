@@ -1,7 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
+  AppSettings,
   IntegrationConfig,
   IntegrationDeliveryLog,
+  IntegrationEventType,
   StravaConfig,
   Workout,
 } from '../types/workout';
@@ -19,6 +21,8 @@ const KEYS = {
   WORKOUTS: '@run4fun/workouts_v1',
   INTEGRATION_CONFIG: '@run4fun/integration_config_v1',
   INTEGRATION_LOGS: '@run4fun/integration_logs_v1',
+  SETTINGS: '@run4fun/settings_v1',
+  PENDING_DELIVERIES: '@run4fun/pending_deliveries_v1',
   // SecureStore keys may only contain alphanumerics, '.', '-' and '_'
   SECRETS: 'run4fun.integration_secrets_v1',
 };
@@ -77,6 +81,8 @@ export interface WorkoutRepository {
   /** Applies `changes` to the latest stored version. Returns null if the workout no longer exists. */
   patch(id: string, changes: Partial<Workout>): Promise<Workout | null>;
   remove(id: string): Promise<void>;
+  /** Adds workouts whose id is not already stored. Returns how many were added. */
+  importWorkouts(workouts: Workout[]): Promise<number>;
   seedDemoWorkouts(): Promise<Workout[]>;
 }
 
@@ -112,6 +118,21 @@ export const localWorkoutRepository: WorkoutRepository = {
         KEYS.WORKOUTS,
         JSON.stringify(existing.filter((w) => w.id !== id))
       );
+    });
+  },
+
+  importWorkouts(workouts: Workout[]): Promise<number> {
+    return withWriteLock(async () => {
+      const existing = await readWorkouts();
+      const ids = new Set(existing.map((w) => w.id));
+      const added = workouts.filter((w) => !ids.has(w.id));
+      if (added.length > 0) {
+        await AsyncStorage.setItem(
+          KEYS.WORKOUTS,
+          JSON.stringify(sortNewestFirst([...added, ...existing]))
+        );
+      }
+      return added.length;
     });
   },
 
@@ -179,7 +200,7 @@ export const localWorkoutRepository: WorkoutRepository = {
         distanceMeters,
         avgPaceSecondsPerKm: calculatePaceSecondsPerKm(distanceMeters, durationSeconds),
         avgSpeedKmh: calculateSpeedKmh(distanceMeters, durationSeconds),
-        caloriesEstimate: estimateCalories(spec.activityType, durationSeconds),
+        caloriesEstimate: estimateCalories(spec.activityType, durationSeconds, DEFAULT_SETTINGS.weightKg, distanceMeters),
         elevationGainMeters: calculateElevationGain(route),
         route,
         splits: calculateSplits(route),
@@ -369,4 +390,101 @@ export function appendIntegrationLogs(
 
 export function clearIntegrationLogs(): Promise<void> {
   return withWriteLock(() => AsyncStorage.removeItem(KEYS.INTEGRATION_LOGS));
+}
+
+// ---------------------------------------------------------------------------
+// App settings
+// ---------------------------------------------------------------------------
+
+export const DEFAULT_SETTINGS: AppSettings = {
+  weightKg: 75,
+  units: 'km',
+  weeklyGoalKm: 20,
+  voiceCoach: true,
+  autoPause: false,
+  keepAwake: true,
+  haptics: true,
+  theme: 'system',
+};
+
+export async function loadSettings(): Promise<AppSettings> {
+  const raw = await AsyncStorage.getItem(KEYS.SETTINGS);
+  if (!raw) return { ...DEFAULT_SETTINGS };
+  try {
+    return { ...DEFAULT_SETTINGS, ...(JSON.parse(raw) as Partial<AppSettings>) };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+export function updateSettings(
+  mutator: (current: AppSettings) => AppSettings
+): Promise<AppSettings> {
+  return withWriteLock(async () => {
+    const next = mutator(await loadSettings());
+    await AsyncStorage.setItem(KEYS.SETTINGS, JSON.stringify(next));
+    return next;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Retry queue for integration deliveries that failed temporarily
+// ---------------------------------------------------------------------------
+
+export interface PendingDelivery {
+  id: string;
+  kind: 'rest' | 'webhook' | 'strava';
+  event: IntegrationEventType;
+  workoutId: string;
+  webhookId?: string;
+  /** REST payload or webhook envelope, stored so retries resend the identical delivery. */
+  body?: unknown;
+  attempts: number;
+  nextAttemptAt: number;
+  lastError?: string;
+}
+
+export type NewDelivery = Pick<PendingDelivery, 'kind' | 'event' | 'workoutId' | 'webhookId' | 'body'>;
+
+/** First retry 30 s after the failure, doubling up to 6 hours. */
+export function deliveryBackoffMs(attempts: number): number {
+  return Math.min(6 * 60 * 60 * 1000, 30_000 * 2 ** attempts);
+}
+
+function deliveryKey(d: NewDelivery): string {
+  return `${d.kind}|${d.event}|${d.workoutId}|${d.webhookId ?? ''}`;
+}
+
+export async function loadPendingDeliveries(): Promise<PendingDelivery[]> {
+  const raw = await AsyncStorage.getItem(KEYS.PENDING_DELIVERIES);
+  if (!raw) return [];
+  try {
+    return JSON.parse(raw) as PendingDelivery[];
+  } catch {
+    return [];
+  }
+}
+
+export function updatePendingDeliveries(
+  mutator: (current: PendingDelivery[]) => PendingDelivery[]
+): Promise<PendingDelivery[]> {
+  return withWriteLock(async () => {
+    const next = mutator(await loadPendingDeliveries());
+    await AsyncStorage.setItem(KEYS.PENDING_DELIVERIES, JSON.stringify(next));
+    return next;
+  });
+}
+
+/** Queues deliveries for retry. A newer delivery for the same target replaces an older one. */
+export function enqueueDeliveries(items: NewDelivery[], now = Date.now()): Promise<PendingDelivery[]> {
+  const keys = new Set(items.map(deliveryKey));
+  return updatePendingDeliveries((current) => [
+    ...current.filter((d) => !keys.has(deliveryKey(d))),
+    ...items.map((item, i) => ({
+      ...item,
+      id: `dlv_${now}_${i}_${Math.random().toString(36).slice(2, 7)}`,
+      attempts: 0,
+      nextAttemptAt: now + deliveryBackoffMs(0),
+    })),
+  ]);
 }

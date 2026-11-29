@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Svg, { Circle, Polyline } from 'react-native-svg';
 import { GeoPoint } from '../types/workout';
-import { colors } from '../theme';
+import { Palette } from '../theme';
+import { useTheme } from '../context/SettingsContext';
 
 interface RoutePreviewSvgProps {
   route: GeoPoint[];
@@ -15,9 +16,12 @@ interface RoutePreviewSvgProps {
  */
 export function RoutePreviewSvg({
   route,
-  color = colors.primary,
+  color: colorProp,
   size = 64,
 }: RoutePreviewSvgProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const color = colorProp ?? colors.primary;
   const pad = 8;
 
   if (route.length < 2) {
@@ -75,7 +79,8 @@ export function RoutePreviewSvg({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: Palette) =>
+  StyleSheet.create({
   box: {
     borderRadius: 12,
     backgroundColor: colors.bg,
