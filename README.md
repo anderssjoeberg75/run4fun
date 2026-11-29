@@ -10,7 +10,8 @@ En Runkeeper-inspirerad träningsapp byggd med **React Native + Expo + TypeScrip
 - **Pulsband (Bluetooth)**: Para ett pulsband under `Inställningar → Pulsband` – alla band som följer Bluetooth-standarden för puls fungerar (Polar, Garmin, Wahoo m.fl.). Pulsen visas live under passet, återansluts automatiskt om kontakten tappas, och varje pass sparar snitt- och maxpuls.
 - **Stegfrekvens**: Steg per minut (SPM) mäts med telefonens inbyggda stegräknare vid löpning, trail och promenad – ingen extra utrustning behövs. Visas live bredvid pulsen och som snitt per pass.
 - **Under passet**: Röstcoach (tid, distans och tempo per km/mile), auto-paus vid stillastående, skärmen hålls tänd och haptisk feedback. Allt går att slå av och på under `Inställningar`.
-- **Inställningar**: Inloggning till RoburformaAI, Vikt (för kaloriberäkning), km eller miles, veckomål, ljust/mörkt/systemtema samt export och återställning av alla pass som JSON-backup.
+- **Profil (`Profil`)**: Vikt, ålder, veckomål, maxpuls och vilopuls samt dina fem pulszoner. Är du inloggad på RoburformaAI hämtas maxpuls, vilopuls och pulszoner därifrån (`GET /api/v1/external/heart-rate-zones`) – samma zoner som träningsplanen använder – och sparas för användning utan nät. Annars räknas zonerna enligt Karvonen från värdena du anger (maxpuls uppskattas från ålder om den saknas).
+- **Inställningar**: Inloggning till RoburformaAI, pulsband, km eller miles, ljust/mörkt/systemtema samt export och återställning av alla pass som JSON-backup.
 - **Lokal lagring**: Pass sparas lokalt via `AsyncStorage`, medan RoburformaAI-nyckeln lagras i telefonens säkra nyckelförråd (`expo-secure-store`). Allt ligger bakom ett rent `WorkoutRepository`-gränssnitt (`src/storage/workoutRepository.ts`) som enkelt kan bytas mot en egen databas senare.
 
 ## Kom igång
@@ -64,6 +65,7 @@ under `Inställningar → RoburformaAI`. Mer behövs inte.
 | Inloggning | `POST /api/auth/login` (+ `POST /api/auth/mfa/verify` vid 2FA) |
 | Skapa nyckel | `POST /api/v1/external/keys` |
 | Hämta planerade pass | `GET /api/v1/external/training-plan?days=7` |
+| Hämta pulszoner | `GET /api/v1/external/heart-rate-zones` |
 | Logga genomfört pass | `POST /api/v1/external/activities` |
 
 > Webbversionen (`npm run web`) kan inte nå RoburformaAI eftersom servern inte tillåter anrop från

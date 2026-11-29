@@ -6,7 +6,6 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -15,7 +14,6 @@ import { Palette } from '../theme';
 import { useSettings, useTheme } from '../context/SettingsContext';
 import { localWorkoutRepository } from '../storage/workoutRepository';
 import { exportBackup, pickBackup } from '../services/backup';
-import { METERS_PER_UNIT } from '../utils/units';
 import { HeartRateCard } from '../components/HeartRateCard';
 import { HeartRateState } from '../hooks/useHeartRateMonitor';
 import { RoburformaLoginCard } from '../components/RoburformaLoginCard';
@@ -95,55 +93,6 @@ function ToggleRow({
   );
 }
 
-/** Numeric text field that saves a parsed, clamped value when editing ends. */
-function NumberRow({
-  label,
-  suffix,
-  value,
-  min,
-  max,
-  onCommit,
-}: {
-  label: string;
-  suffix: string;
-  value: number;
-  min: number;
-  max: number;
-  onCommit: (value: number) => void;
-}) {
-  const { colors } = useTheme();
-  const styles = useMemo(() => createStyles(colors), [colors]);
-  const [draft, setDraft] = useState<string | null>(null);
-
-  const commit = () => {
-    if (draft === null) return;
-    const parsed = Number(draft.replace(',', '.'));
-    if (Number.isFinite(parsed)) {
-      onCommit(Math.min(max, Math.max(min, Math.round(parsed * 10) / 10)));
-    }
-    setDraft(null);
-  };
-
-  return (
-    <View style={styles.row}>
-      <Text style={styles.rowLabel}>{label}</Text>
-      <View style={styles.numberWrap}>
-        <TextInput
-          style={styles.numberInput}
-          keyboardType="decimal-pad"
-          value={draft ?? String(value)}
-          onChangeText={setDraft}
-          onEndEditing={commit}
-          onBlur={commit}
-          accessibilityLabel={`${label} i ${suffix}`}
-          selectTextOnFocus
-        />
-        <Text style={styles.suffix}>{suffix}</Text>
-      </View>
-    </View>
-  );
-}
-
 export function SettingsScreen({ workouts, onWorkoutsImported, heartRate }: SettingsScreenProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -152,8 +101,6 @@ export function SettingsScreen({ workouts, onWorkoutsImported, heartRate }: Sett
 
   const set = <K extends keyof AppSettings>(key: K) => (value: AppSettings[K]) =>
     updateSettings({ [key]: value } as Partial<AppSettings>);
-
-  const goalInUnit = Math.round((settings.weeklyGoalKm * 1000 * 10) / METERS_PER_UNIT[settings.units]) / 10;
 
   const handleExport = async () => {
     if (workouts.length === 0) {
@@ -199,25 +146,7 @@ export function SettingsScreen({ workouts, onWorkoutsImported, heartRate }: Sett
       <RoburformaLoginCard />
 
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Profil & mål</Text>
-        <NumberRow
-          label="Vikt"
-          suffix="kg"
-          value={settings.weightKg}
-          min={30}
-          max={250}
-          onCommit={set('weightKg')}
-        />
-        <NumberRow
-          label="Veckomål"
-          suffix={settings.units}
-          value={goalInUnit}
-          min={0}
-          max={1000}
-          onCommit={(v) =>
-            updateSettings({ weeklyGoalKm: (v * METERS_PER_UNIT[settings.units]) / 1000 })
-          }
-        />
+        <Text style={styles.sectionTitle}>Enheter</Text>
         <Segmented<DistanceUnit>
           label="Enheter"
           value={settings.units}
@@ -374,29 +303,6 @@ const createStyles = (colors: Palette) =>
     },
     segmentTextSelected: {
       color: colors.primaryInk,
-    },
-    numberWrap: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 6,
-    },
-    numberInput: {
-      width: 84,
-      textAlign: 'right',
-      color: colors.text,
-      backgroundColor: colors.surfaceElevated,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderRadius: 10,
-      paddingHorizontal: 10,
-      paddingVertical: 8,
-      fontSize: 15,
-      fontWeight: '700',
-    },
-    suffix: {
-      color: colors.textMuted,
-      fontSize: 13,
-      minWidth: 22,
     },
     buttonRow: {
       flexDirection: 'row',

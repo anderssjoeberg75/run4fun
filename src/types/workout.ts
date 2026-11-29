@@ -1,3 +1,5 @@
+import { HeartRateProfile } from '../utils/heartRateZones';
+
 export type ActivityType = 'run' | 'walk' | 'cycle' | 'trail';
 
 export interface GeoPoint {
@@ -84,6 +86,13 @@ export interface AppSettings {
   keepAwake: boolean;
   haptics: boolean;
   theme: ThemePreference;
+  /** Profile: age in years (estimates max HR when it is not set). */
+  age: number | null;
+  /** Profile: max and resting heart rate in bpm, used when not signed in to RoburformaAI. */
+  maxHeartRate: number | null;
+  restingHeartRate: number | null;
+  /** Last heart rate zones fetched from RoburformaAI, kept for offline use. */
+  roburformaHeartRate: HeartRateProfile | null;
   /** Paired Bluetooth heart rate strap, reconnected automatically. */
   heartRateDevice: HeartRateDevice | null;
 }

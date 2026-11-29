@@ -1,3 +1,4 @@
+import { HeartRateProfile, parseRoburformaZones } from '../utils/heartRateZones';
 import { ActivityType, Workout } from '../types/workout';
 
 /**
@@ -466,6 +467,15 @@ export async function fetchPlannedSessions(
   if (!res.success) return { success: false, status: res.status, message: res.message };
   const sessions = parsePlannedSessions(res.data);
   return { success: true, status: res.status, message: `${sessions.length} planerade pass`, data: sessions };
+}
+
+/** The user's heart rate zones; data is null when RoburformaAI has none (no age/max HR). */
+export async function fetchHeartRateZones(
+  config: RoburformaCredentials
+): Promise<RoburformaResult<HeartRateProfile | null>> {
+  const res = await request<unknown>(config, '/api/v1/external/heart-rate-zones');
+  if (!res.success) return { success: false, status: res.status, message: res.message };
+  return { success: true, status: res.status, message: 'OK', data: parseRoburformaZones(res.data) };
 }
 
 export async function logWorkoutToRoburforma(
