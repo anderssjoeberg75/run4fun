@@ -1,13 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {
-  AppSettings,
-  IntegrationConfig,
-  IntegrationDeliveryLog,
-  IntegrationEventType,
-  RoburformaConfig,
-  StravaConfig,
-  Workout,
-} from '../types/workout';
+import { AppSettings, RoburformaAccount, Workout } from '../types/workout';
 import {
   calculateElevationGain,
   calculatePaceSecondsPerKm,
@@ -20,39 +12,17 @@ import {
 
 const KEYS = {
   WORKOUTS: '@run4fun/workouts_v1',
-  INTEGRATION_CONFIG: '@run4fun/integration_config_v1',
-  INTEGRATION_LOGS: '@run4fun/integration_logs_v1',
   SETTINGS: '@run4fun/settings_v1',
-  PENDING_DELIVERIES: '@run4fun/pending_deliveries_v1',
+  ROBURFORMA_ACCOUNT: '@run4fun/roburforma_account_v1',
   // SecureStore keys may only contain alphanumerics, '.', '-' and '_'
-  SECRETS: 'run4fun.integration_secrets_v1',
-};
-
-export const DEFAULT_STRAVA_CONFIG: StravaConfig = {
-  enabled: false,
-  accessToken: '',
-  refreshToken: '',
-  clientId: '',
-  clientSecret: '',
-  athleteName: '',
-  athleteId: undefined,
-  autoSync: false,
-};
-
-export const DEFAULT_ROBURFORMA_CONFIG: RoburformaConfig = {
-  enabled: false,
-  baseUrl: 'https://app.roburformaai.app',
-  apiKey: '',
-  autoLog: true,
-};
-
-export const DEFAULT_INTEGRATION_CONFIG: IntegrationConfig = {
-  restApiBaseUrl: '',
-  restApiKey: '',
-  autoSyncOnComplete: true,
-  webhooks: [],
-  strava: DEFAULT_STRAVA_CONFIG,
-  roburforma: DEFAULT_ROBURFORMA_CONFIG,
+  ROBURFORMA_KEY: 'run4fun.roburforma_api_key_v1',
+  // Left over from older versions (Strava/REST/webhooks); removed on logout/login.
+  LEGACY: [
+    '@run4fun/integration_config_v1',
+    '@run4fun/integration_logs_v1',
+    '@run4fun/pending_deliveries_v1',
+  ],
+  LEGACY_SECRETS: 'run4fun.integration_secrets_v1',
 };
 
 // All read-modify-write operations go through one queue so concurrent writers
@@ -232,19 +202,10 @@ export const localWorkoutRepository: WorkoutRepository = {
 };
 
 // ---------------------------------------------------------------------------
-// Integration config. Secrets (API keys, tokens, webhook secrets) are kept out of
-// AsyncStorage and stored in the OS keychain/keystore via expo-secure-store.
-// On web, where SecureStore is unavailable, they fall back to AsyncStorage.
+// RoburformaAI account. The password is never stored: logging in mints a personal
+// API key, which is kept in the OS keychain/keystore via expo-secure-store
+// (AsyncStorage fallback on web, where SecureStore is unavailable).
 // ---------------------------------------------------------------------------
-
-interface IntegrationSecrets {
-  restApiKey: string;
-  stravaAccessToken: string;
-  stravaRefreshToken: string;
-  stravaClientSecret: string;
-  roburformaApiKey?: string;
-  webhookSecrets: Record<string, string>;
-}
 
 type SecureStoreModule = typeof import('expo-secure-store');
 
@@ -257,163 +218,77 @@ async function getSecureStore(): Promise<SecureStoreModule | null> {
   }
 }
 
-async function readSecrets(): Promise<IntegrationSecrets | null> {
+async function readSecret(key: string): Promise<string | null> {
   const store = await getSecureStore();
-  const raw = store
-    ? await store.getItemAsync(KEYS.SECRETS)
-    : await AsyncStorage.getItem(KEYS.SECRETS);
-  if (!raw) return null;
+  return store ? store.getItemAsync(key) : AsyncStorage.getItem(key);
+}
+
+async function writeSecret(key: string, value: string): Promise<void> {
+  const store = await getSecureStore();
+  if (store) await store.setItemAsync(key, value);
+  else await AsyncStorage.setItem(key, value);
+}
+
+async function deleteSecret(key: string): Promise<void> {
+  const store = await getSecureStore();
+  if (store) await store.deleteItemAsync(key);
+  else await AsyncStorage.removeItem(key);
+}
+
+async function removeLegacyIntegrationData(): Promise<void> {
+  await AsyncStorage.multiRemove(KEYS.LEGACY).catch(() => undefined);
+  await deleteSecret(KEYS.LEGACY_SECRETS).catch(() => undefined);
+}
+
+/** The signed-in RoburformaAI account, or null when logged out. */
+export async function loadRoburformaAccount(): Promise<RoburformaAccount | null> {
+  const [raw, apiKey] = await Promise.all([
+    AsyncStorage.getItem(KEYS.ROBURFORMA_ACCOUNT),
+    readSecret(KEYS.ROBURFORMA_KEY),
+  ]);
+  if (!raw || !apiKey) return null;
   try {
-    return JSON.parse(raw) as IntegrationSecrets;
+    const stored = JSON.parse(raw) as Partial<Omit<RoburformaAccount, 'apiKey'>>;
+    if (!stored.email || !stored.baseUrl) return null;
+    return {
+      email: stored.email,
+      baseUrl: stored.baseUrl,
+      expiresAt: stored.expiresAt,
+      autoLog: stored.autoLog ?? true,
+      apiKey,
+    };
   } catch {
     return null;
   }
 }
 
-async function writeSecrets(secrets: IntegrationSecrets): Promise<void> {
-  const raw = JSON.stringify(secrets);
-  const store = await getSecureStore();
-  if (store) {
-    await store.setItemAsync(KEYS.SECRETS, raw);
-  } else {
-    await AsyncStorage.setItem(KEYS.SECRETS, raw);
-  }
-}
-
-function freshDefaultConfig(): IntegrationConfig {
-  return {
-    ...DEFAULT_INTEGRATION_CONFIG,
-    webhooks: [],
-    strava: { ...DEFAULT_STRAVA_CONFIG },
-    roburforma: { ...DEFAULT_ROBURFORMA_CONFIG },
-  };
-}
-
-function hasPlaintextSecrets(config: Partial<IntegrationConfig>): boolean {
-  return Boolean(
-    config.restApiKey ||
-      config.strava?.accessToken ||
-      config.strava?.refreshToken ||
-      config.strava?.clientSecret ||
-      config.roburforma?.apiKey ||
-      config.webhooks?.some((w) => w.secret)
-  );
-}
-
-async function readIntegrationConfig(): Promise<{ config: IntegrationConfig; needsMigration: boolean }> {
-  const raw = await AsyncStorage.getItem(KEYS.INTEGRATION_CONFIG);
-  let parsed: Partial<IntegrationConfig> = {};
-  if (raw) {
-    try {
-      parsed = JSON.parse(raw) as Partial<IntegrationConfig>;
-    } catch {
-      parsed = {};
-    }
-  }
-  const base = freshDefaultConfig();
-  const config: IntegrationConfig = {
-    ...base,
-    ...parsed,
-    webhooks: (parsed.webhooks ?? []).map((w) => ({ ...w })),
-    strava: { ...DEFAULT_STRAVA_CONFIG, ...(parsed.strava || {}) },
-    roburforma: { ...DEFAULT_ROBURFORMA_CONFIG, ...(parsed.roburforma || {}) },
-  };
-
-  const secrets = await readSecrets();
-  if (secrets) {
-    config.restApiKey = secrets.restApiKey || config.restApiKey;
-    config.roburforma = {
-      ...config.roburforma!,
-      apiKey: secrets.roburformaApiKey || config.roburforma!.apiKey,
-    };
-    config.strava = {
-      ...config.strava!,
-      accessToken: secrets.stravaAccessToken || config.strava!.accessToken,
-      refreshToken: secrets.stravaRefreshToken || config.strava!.refreshToken,
-      clientSecret: secrets.stravaClientSecret || config.strava!.clientSecret,
-    };
-    config.webhooks = config.webhooks.map((w) => ({
-      ...w,
-      secret: secrets.webhookSecrets?.[w.id] || w.secret,
-    }));
-  }
-  return { config, needsMigration: hasPlaintextSecrets(parsed) };
-}
-
-async function writeIntegrationConfig(config: IntegrationConfig): Promise<void> {
-  const strava = config.strava ?? DEFAULT_STRAVA_CONFIG;
-  const roburforma = config.roburforma ?? DEFAULT_ROBURFORMA_CONFIG;
-  const webhookSecrets: Record<string, string> = {};
-  for (const w of config.webhooks) {
-    if (w.secret) webhookSecrets[w.id] = w.secret;
-  }
-  await writeSecrets({
-    restApiKey: config.restApiKey,
-    stravaAccessToken: strava.accessToken,
-    stravaRefreshToken: strava.refreshToken ?? '',
-    stravaClientSecret: strava.clientSecret ?? '',
-    roburformaApiKey: roburforma.apiKey,
-    webhookSecrets,
-  });
-
-  const publicConfig: IntegrationConfig = {
-    ...config,
-    restApiKey: '',
-    webhooks: config.webhooks.map(({ secret: _secret, ...w }) => w),
-    strava: { ...strava, accessToken: '', refreshToken: '', clientSecret: '' },
-    roburforma: { ...roburforma, apiKey: '' },
-  };
-  await AsyncStorage.setItem(KEYS.INTEGRATION_CONFIG, JSON.stringify(publicConfig));
-}
-
-export async function loadIntegrationConfig(): Promise<IntegrationConfig> {
-  const { config, needsMigration } = await readIntegrationConfig();
-  if (needsMigration) {
-    // Move secrets saved by older versions out of plaintext storage.
-    await withWriteLock(() => writeIntegrationConfig(config));
-  }
-  return config;
-}
-
-/**
- * Applies `mutator` to the latest stored config and saves it. Mutators should only
- * touch the fields they intend to change, so concurrent writers (UI edits, Strava
- * token refresh) never overwrite each other with stale copies.
- */
-export function updateIntegrationConfig(
-  mutator: (current: IntegrationConfig) => IntegrationConfig
-): Promise<IntegrationConfig> {
+export function saveRoburformaAccount(account: RoburformaAccount): Promise<void> {
   return withWriteLock(async () => {
-    const { config } = await readIntegrationConfig();
-    const next = mutator(config);
-    await writeIntegrationConfig(next);
-    return next;
+    const { apiKey, ...rest } = account;
+    await writeSecret(KEYS.ROBURFORMA_KEY, apiKey);
+    await AsyncStorage.setItem(KEYS.ROBURFORMA_ACCOUNT, JSON.stringify(rest));
+    await removeLegacyIntegrationData();
   });
 }
 
-export async function loadIntegrationLogs(): Promise<IntegrationDeliveryLog[]> {
-  const raw = await AsyncStorage.getItem(KEYS.INTEGRATION_LOGS);
-  if (!raw) return [];
-  try {
-    return JSON.parse(raw) as IntegrationDeliveryLog[];
-  } catch {
-    return [];
-  }
-}
-
-export function appendIntegrationLogs(
-  newLogs: IntegrationDeliveryLog[]
-): Promise<IntegrationDeliveryLog[]> {
+export function updateRoburformaAccount(
+  changes: Partial<Omit<RoburformaAccount, 'apiKey'>>
+): Promise<RoburformaAccount | null> {
   return withWriteLock(async () => {
-    const existing = await loadIntegrationLogs();
-    const merged = [...newLogs, ...existing].slice(0, 50); // keep latest 50 deliveries
-    await AsyncStorage.setItem(KEYS.INTEGRATION_LOGS, JSON.stringify(merged));
-    return merged;
+    const current = await loadRoburformaAccount();
+    if (!current) return null;
+    const { apiKey: _apiKey, ...rest } = { ...current, ...changes };
+    await AsyncStorage.setItem(KEYS.ROBURFORMA_ACCOUNT, JSON.stringify(rest));
+    return { ...current, ...changes };
   });
 }
 
-export function clearIntegrationLogs(): Promise<void> {
-  return withWriteLock(() => AsyncStorage.removeItem(KEYS.INTEGRATION_LOGS));
+export function clearRoburformaAccount(): Promise<void> {
+  return withWriteLock(async () => {
+    await AsyncStorage.removeItem(KEYS.ROBURFORMA_ACCOUNT);
+    await deleteSecret(KEYS.ROBURFORMA_KEY);
+    await removeLegacyIntegrationData();
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -450,66 +325,4 @@ export function updateSettings(
     await AsyncStorage.setItem(KEYS.SETTINGS, JSON.stringify(next));
     return next;
   });
-}
-
-// ---------------------------------------------------------------------------
-// Retry queue for integration deliveries that failed temporarily
-// ---------------------------------------------------------------------------
-
-export interface PendingDelivery {
-  id: string;
-  kind: 'rest' | 'webhook' | 'strava';
-  event: IntegrationEventType;
-  workoutId: string;
-  webhookId?: string;
-  /** REST payload or webhook envelope, stored so retries resend the identical delivery. */
-  body?: unknown;
-  attempts: number;
-  nextAttemptAt: number;
-  lastError?: string;
-}
-
-export type NewDelivery = Pick<PendingDelivery, 'kind' | 'event' | 'workoutId' | 'webhookId' | 'body'>;
-
-/** First retry 30 s after the failure, doubling up to 6 hours. */
-export function deliveryBackoffMs(attempts: number): number {
-  return Math.min(6 * 60 * 60 * 1000, 30_000 * 2 ** attempts);
-}
-
-function deliveryKey(d: NewDelivery): string {
-  return `${d.kind}|${d.event}|${d.workoutId}|${d.webhookId ?? ''}`;
-}
-
-export async function loadPendingDeliveries(): Promise<PendingDelivery[]> {
-  const raw = await AsyncStorage.getItem(KEYS.PENDING_DELIVERIES);
-  if (!raw) return [];
-  try {
-    return JSON.parse(raw) as PendingDelivery[];
-  } catch {
-    return [];
-  }
-}
-
-export function updatePendingDeliveries(
-  mutator: (current: PendingDelivery[]) => PendingDelivery[]
-): Promise<PendingDelivery[]> {
-  return withWriteLock(async () => {
-    const next = mutator(await loadPendingDeliveries());
-    await AsyncStorage.setItem(KEYS.PENDING_DELIVERIES, JSON.stringify(next));
-    return next;
-  });
-}
-
-/** Queues deliveries for retry. A newer delivery for the same target replaces an older one. */
-export function enqueueDeliveries(items: NewDelivery[], now = Date.now()): Promise<PendingDelivery[]> {
-  const keys = new Set(items.map(deliveryKey));
-  return updatePendingDeliveries((current) => [
-    ...current.filter((d) => !keys.has(deliveryKey(d))),
-    ...items.map((item, i) => ({
-      ...item,
-      id: `dlv_${now}_${i}_${Math.random().toString(36).slice(2, 7)}`,
-      attempts: 0,
-      nextAttemptAt: now + deliveryBackoffMs(0),
-    })),
-  ]);
 }

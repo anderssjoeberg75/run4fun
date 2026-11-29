@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { loadIntegrationConfig } from '../storage/workoutRepository';
+import { loadRoburformaAccount } from '../storage/workoutRepository';
 import { fetchPlannedSessions, PlannedSession } from '../services/roburforma';
 
 export interface PlannedSessionsState {
-  /** False until RoburformaAI is connected under API / Hooks. */
+  /** False until the user has signed in to RoburformaAI under Inställningar. */
   connected: boolean;
   sessions: PlannedSession[];
   loading: boolean;
@@ -18,11 +18,11 @@ interface LoadResult {
 }
 
 async function loadSessions(days: number): Promise<LoadResult> {
-  const robur = (await loadIntegrationConfig()).roburforma;
-  if (!robur?.enabled || !robur.apiKey.trim()) {
+  const account = await loadRoburformaAccount();
+  if (!account) {
     return { connected: false, sessions: [], error: null };
   }
-  const res = await fetchPlannedSessions(robur, days);
+  const res = await fetchPlannedSessions(account, days);
   return res.success
     ? { connected: true, sessions: res.data ?? [], error: null }
     : { connected: true, sessions: [], error: res.message };

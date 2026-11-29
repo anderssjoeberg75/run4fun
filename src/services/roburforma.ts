@@ -1,14 +1,23 @@
-import { ActivityType, RoburformaConfig, Workout } from '../types/workout';
+import { ActivityType, Workout } from '../types/workout';
 
 /**
  * RoburformaAI integration (https://app.roburformaai.app).
  *
- * Uses the External REST API with a personal API key (`hck_...`) created in
- * RoburformaAI under Inställningar → API-nycklar:
- *   GET  /api/v1/external/status         – verify the key
+ * The user signs in with e-mail and password once. Run4fun then mints a personal
+ * External API key (`hck_...`) and forgets the password:
+ *   POST /api/auth/login                 – password login (temporary session)
+ *   POST /api/v1/external/keys           – create a read/write key for Run4fun
+ *   POST /api/auth/logout                – end the temporary session
+ * Afterwards only the key is used:
  *   GET  /api/v1/external/training-plan  – upcoming planned sessions
- *   POST /api/v1/external/activities     – log a finished workout (scope 'write')
+ *   POST /api/v1/external/activities     – log a finished workout
  */
+
+/** What the API calls need from the stored account. */
+export interface RoburformaCredentials {
+  baseUrl: string;
+  apiKey: string;
+}
 
 export const DEFAULT_ROBURFORMA_URL = 'https://app.roburformaai.app';
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -256,7 +265,7 @@ export interface RoburformaResult<T = undefined> {
 }
 
 async function request<T>(
-  config: Pick<RoburformaConfig, 'baseUrl' | 'apiKey'>,
+  config: RoburformaCredentials,
   path: string,
   init: { method?: 'GET' | 'POST'; body?: unknown } = {}
 ): Promise<RoburformaResult<T>> {
@@ -289,7 +298,7 @@ async function request<T>(
     const detail = asRecord(data)?.detail;
     const reason =
       res.status === 401 || res.status === 403
-        ? 'API-nyckeln är ogiltig, har gått ut eller saknar behörighet.'
+        ? 'Inloggningen har gått ut. Logga in på RoburformaAI igen under Inställningar.'
         : res.status === 429
           ? 'För många anrop – försök igen om en minut.'
           : typeof detail === 'string'
@@ -308,22 +317,148 @@ async function request<T>(
   }
 }
 
-export async function testRoburformaConnection(
-  config: Pick<RoburformaConfig, 'baseUrl' | 'apiKey'>
-): Promise<RoburformaResult<{ scopes?: string[] }>> {
-  const res = await request<{ scopes?: string[] }>(config, '/api/v1/external/status');
-  if (!res.success) return res;
-  const scopes = res.data?.scopes ?? [];
-  return {
-    ...res,
-    message: scopes.includes('write')
-      ? 'Ansluten med läs- och skrivbehörighet.'
-      : 'Ansluten (endast läsbehörighet – pass kan inte loggas tillbaka).',
+const SESSION_COOKIE = 'healthchat_session';
+
+/** Pulls the session id out of a Set-Cookie header (null if absent). */
+export function extractSessionId(setCookie: string | null): string | null {
+  if (!setCookie) return null;
+  const match = new RegExp(`(?:^|[;,]\\s*)${SESSION_COOKIE}=([^;,\\s]+)`).exec(setCookie);
+  return match ? match[1] : null;
+}
+
+export interface SignInInput {
+  baseUrl: string;
+  email: string;
+  password: string;
+  /** Two-factor code, only needed when the account has MFA turned on. */
+  mfaCode?: string;
+}
+
+export interface SignInResult {
+  success: boolean;
+  message: string;
+  /** True when the account requires a two-factor code. */
+  needsMfa?: boolean;
+  baseUrl?: string;
+  apiKey?: string;
+  expiresAt?: string;
+}
+
+function errorMessage(data: unknown, status: number): string {
+  const detail = asRecord(data)?.detail;
+  if (typeof detail === 'string') return detail;
+  if (status === 429) return 'För många inloggningsförsök. Vänta en minut och försök igen.';
+  return `Inloggningen misslyckades (${status}).`;
+}
+
+/**
+ * Signs in with e-mail and password, creates a personal read/write API key for this
+ * device and ends the session again. The password is only held in memory during
+ * the call. The server checks Origin on cookie/session requests (CSRF), so we send
+ * the server's own origin, as its own web app does.
+ */
+export async function signInToRoburforma(input: SignInInput): Promise<SignInResult> {
+  const base = normalizeRoburformaUrl(input.baseUrl);
+  if (!base) {
+    return { success: false, message: 'Ogiltig adress. Använd https:// (http bara för lokalt nätverk).' };
+  }
+  const email = input.email.trim();
+  if (!email || !input.password) {
+    return { success: false, message: 'Ange e-post och lösenord.' };
+  }
+  const origin = new URL(base).origin;
+
+  const post = async (path: string, body: unknown, sessionId?: string | null) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${base}${path}`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          Origin: origin,
+          ...(sessionId ? { Authorization: `Bearer ${sessionId}` } : {}),
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      const data = (await res.json().catch(() => null)) as unknown;
+      return { res, data };
+    } finally {
+      clearTimeout(timer);
+    }
   };
+
+  try {
+    // 1. Password login
+    const login = await post('/api/auth/login', { email, password: input.password });
+    if (!login.res.ok) return { success: false, message: errorMessage(login.data, login.res.status) };
+    let sessionId = extractSessionId(login.res.headers.get('set-cookie'));
+
+    const loginBody = asRecord(login.data);
+    if (loginBody?.status === 'mfa_required') {
+      const code = input.mfaCode?.trim();
+      if (!code) {
+        return { success: false, needsMfa: true, message: 'Ange koden från din autentiseringsapp.' };
+      }
+      const mfa = await post('/api/auth/mfa/verify', {
+        mfa_challenge_id: loginBody.mfa_challenge_id,
+        code,
+      });
+      if (!mfa.res.ok) {
+        return { success: false, needsMfa: true, message: errorMessage(mfa.data, mfa.res.status) };
+      }
+      sessionId = extractSessionId(mfa.res.headers.get('set-cookie')) ?? sessionId;
+    }
+
+    // 2. Create a personal key for this device. The cookie jar also carries the
+    //    session on native platforms; the Bearer header covers the case where it does not.
+    const key = await post(
+      '/api/v1/external/keys',
+      {
+        name: 'Run4fun',
+        scopes: ['read', 'write'],
+        expires_in_days: 365,
+        current_password: input.password,
+        mfa_code: input.mfaCode?.trim() || undefined,
+      },
+      sessionId
+    );
+    const keyBody = asRecord(key.data);
+    const apiKey = typeof keyBody?.api_key === 'string' ? keyBody.api_key : null;
+
+    // 3. End the temporary session; the key is all Run4fun keeps.
+    await post('/api/auth/logout', {}, sessionId).catch(() => undefined);
+
+    if (!key.res.ok || !apiKey) {
+      return {
+        success: false,
+        needsMfa: Boolean(input.mfaCode),
+        message: input.mfaCode
+          ? 'Tvåfaktorskoden hann gå ut. Vänta på nästa kod och försök igen.'
+          : errorMessage(key.data, key.res.status),
+      };
+    }
+    return {
+      success: true,
+      message: 'Inloggad!',
+      baseUrl: base,
+      apiKey,
+      expiresAt: typeof keyBody?.expires_at === 'string' ? keyBody.expires_at : undefined,
+    };
+  } catch (err: unknown) {
+    const aborted = err instanceof Error && err.name === 'AbortError';
+    return {
+      success: false,
+      message: aborted ? 'Timeout mot RoburformaAI.' : 'Kunde inte nå RoburformaAI. Kontrollera nätverket.',
+    };
+  }
 }
 
 export async function fetchPlannedSessions(
-  config: Pick<RoburformaConfig, 'baseUrl' | 'apiKey'>,
+  config: RoburformaCredentials,
   days = 7
 ): Promise<RoburformaResult<PlannedSession[]>> {
   const safeDays = Math.min(28, Math.max(1, Math.round(days)));
@@ -334,7 +469,7 @@ export async function fetchPlannedSessions(
 }
 
 export async function logWorkoutToRoburforma(
-  config: Pick<RoburformaConfig, 'baseUrl' | 'apiKey'>,
+  config: RoburformaCredentials,
   workout: Workout
 ): Promise<RoburformaResult> {
   const res = await request<unknown>(config, '/api/v1/external/activities', {

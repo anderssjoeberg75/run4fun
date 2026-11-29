@@ -438,7 +438,6 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
       ...summarizeHeartRate(route),
       route,
       splits: calculateSplits(route),
-      syncedAt: null,
     };
 
     discard();
