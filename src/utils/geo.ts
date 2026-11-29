@@ -262,8 +262,12 @@ export function workoutToGpx(workout: Workout): string {
     if (segments.length === 0 || pt.segmentStart) segments.push([]);
     const ele = typeof pt.altitude === 'number' ? `<ele>${pt.altitude.toFixed(1)}</ele>` : '';
     const time = `<time>${new Date(pt.timestamp).toISOString()}</time>`;
+    const hr =
+      typeof pt.heartRate === 'number'
+        ? `<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>${Math.round(pt.heartRate)}</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions>`
+        : '';
     segments[segments.length - 1].push(
-      `      <trkpt lat="${pt.latitude.toFixed(6)}" lon="${pt.longitude.toFixed(6)}">${ele}${time}</trkpt>`
+      `      <trkpt lat="${pt.latitude.toFixed(6)}" lon="${pt.longitude.toFixed(6)}">${ele}${time}${hr}</trkpt>`
     );
   }
   const trksegs = segments
@@ -271,7 +275,7 @@ export function workoutToGpx(workout: Workout): string {
     .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="Run4fun" xmlns="http://www.topografix.com/GPX/1/1">
+<gpx version="1.1" creator="Run4fun" xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
   <metadata>
     <name>${escapeXml(workout.title)}</name>
     <time>${workout.startedAt}</time>

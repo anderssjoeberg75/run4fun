@@ -19,12 +19,14 @@ import { formatDistance, formatPaceForUnit } from '../utils/units';
 import { PlannedSession } from '../services/roburforma';
 import { usePlannedSessions } from '../hooks/usePlannedSessions';
 import { PlannedSessionGuide, PlannedSessionsPanel } from '../components/PlannedSessions';
+import { HeartRateState } from '../hooks/useHeartRateMonitor';
 
 interface TrackScreenProps {
   tracker: TrackerState;
   onWorkoutComplete: (workout: Workout) => Promise<void>;
   plannedSession: PlannedSession | null;
   onSelectPlannedSession: (session: PlannedSession | null) => void;
+  heartRate: HeartRateState;
 }
 
 const ACTIVITIES: ActivityType[] = ['run', 'trail', 'walk', 'cycle'];
@@ -34,10 +36,11 @@ export function TrackScreen({
   onWorkoutComplete,
   plannedSession,
   onSelectPlannedSession,
+  heartRate,
 }: TrackScreenProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const { units } = useSettings().settings;
+  const { units, heartRateDevice } = useSettings().settings;
   const unitUpper = units.toUpperCase();
   const activeMeta = ACTIVITY_META[tracker.activityType];
   const planned = usePlannedSessions();
@@ -190,6 +193,23 @@ export function TrackScreen({
           <Text style={styles.hudBigValue}>
             {formatDuration(tracker.elapsedSeconds)}
           </Text>
+          {heartRateDevice && (
+            <View
+              style={styles.hudPulse}
+              accessible
+              accessibilityLabel={
+                heartRate.bpm !== null ? `Puls ${heartRate.bpm} slag per minut` : 'Ingen puls'
+              }
+            >
+              <Ionicons
+                name={heartRate.bpm !== null ? 'heart' : 'heart-dislike-outline'}
+                size={20}
+                color={heartRate.bpm !== null ? colors.danger : colors.textDim}
+              />
+              <Text style={styles.hudPulseValue}>{heartRate.bpm ?? '--'}</Text>
+              <Text style={styles.hudLabel}>BPM</Text>
+            </View>
+          )}
         </View>
 
         <View style={styles.hudDivider} />
@@ -385,6 +405,18 @@ const createStyles = (colors: Palette) =>
     color: colors.text,
     fontSize: 44,
     fontWeight: '900',
+    fontVariant: ['tabular-nums'],
+  },
+  hudPulse: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 6,
+    marginTop: 4,
+  },
+  hudPulseValue: {
+    color: colors.text,
+    fontSize: 26,
+    fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
   hudDivider: {

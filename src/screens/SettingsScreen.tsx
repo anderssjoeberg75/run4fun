@@ -16,10 +16,13 @@ import { useSettings, useTheme } from '../context/SettingsContext';
 import { localWorkoutRepository } from '../storage/workoutRepository';
 import { exportBackup, pickBackup } from '../services/backup';
 import { METERS_PER_UNIT } from '../utils/units';
+import { HeartRateCard } from '../components/HeartRateCard';
+import { HeartRateState } from '../hooks/useHeartRateMonitor';
 
 interface SettingsScreenProps {
   workouts: Workout[];
   onWorkoutsImported: () => Promise<void>;
+  heartRate: HeartRateState;
 }
 
 function Segmented<T extends string>({
@@ -140,7 +143,7 @@ function NumberRow({
   );
 }
 
-export function SettingsScreen({ workouts, onWorkoutsImported }: SettingsScreenProps) {
+export function SettingsScreen({ workouts, onWorkoutsImported, heartRate }: SettingsScreenProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { settings, updateSettings } = useSettings();
@@ -250,6 +253,8 @@ export function SettingsScreen({ workouts, onWorkoutsImported }: SettingsScreenP
           onChange={set('haptics')}
         />
       </View>
+
+      <HeartRateCard heartRate={heartRate} />
 
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Utseende</Text>

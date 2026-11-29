@@ -429,6 +429,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   keepAwake: true,
   haptics: true,
   theme: 'system',
+  heartRateDevice: null,
 };
 
 export async function loadSettings(): Promise<AppSettings> {
