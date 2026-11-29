@@ -237,6 +237,9 @@ export function WorkoutDetailModal({
             {typeof workout.maxHeartRate === 'number' && (
               <StatTile label="Maxpuls" value={`${workout.maxHeartRate} bpm`} />
             )}
+            {typeof workout.avgCadence === 'number' && (
+              <StatTile label="Stegfrekvens" value={`${workout.avgCadence} spm`} />
+            )}
           </View>
 
           {!editing && workout.notes ? (

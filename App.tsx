@@ -18,6 +18,7 @@ import { useLocationTracker } from './src/hooks/useLocationTracker';
 import { useWorkoutFeedback } from './src/hooks/useWorkoutFeedback';
 import { usePlannedSessionCoach } from './src/hooks/usePlannedSessionCoach';
 import { useHeartRateMonitor } from './src/hooks/useHeartRateMonitor';
+import { useCadence } from './src/hooks/useCadence';
 import { PlannedSession } from './src/services/roburforma';
 
 type TabKey = 'track' | 'history' | 'stats' | 'settings';
@@ -72,6 +73,7 @@ function AppContent() {
   useWorkoutFeedback(tracker, settings);
   // Owned here so the chest strap stays connected across tab switches.
   const heartRate = useHeartRateMonitor(settings.heartRateDevice);
+  const cadence = useCadence(tracker.status === 'tracking' && tracker.activityType !== 'cycle');
   // Selected RoburformaAI session; owned here so its step guide survives tab switches.
   const [plannedSession, setPlannedSession] = useState<PlannedSession | null>(null);
   usePlannedSessionCoach(tracker, plannedSession, settings);
@@ -159,6 +161,7 @@ function AppContent() {
               plannedSession={plannedSession}
               onSelectPlannedSession={setPlannedSession}
               heartRate={heartRate}
+              cadence={cadence}
             />
           )}
           {activeTab === 'history' && (
