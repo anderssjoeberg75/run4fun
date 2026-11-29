@@ -17,6 +17,7 @@ import { WorkoutDetailModal, WorkoutEdits } from './src/components/WorkoutDetail
 import { useLocationTracker } from './src/hooks/useLocationTracker';
 import { useWorkoutFeedback } from './src/hooks/useWorkoutFeedback';
 import { usePlannedSessionCoach } from './src/hooks/usePlannedSessionCoach';
+import { useHeartRateMonitor } from './src/hooks/useHeartRateMonitor';
 import { PlannedSession } from './src/services/roburforma';
 
 type TabKey = 'track' | 'history' | 'stats' | 'settings';
@@ -69,6 +70,8 @@ function AppContent() {
   // Owned by App (not TrackScreen) so an active workout survives switching tabs.
   const tracker = useLocationTracker({ autoPause: settings.autoPause, weightKg: settings.weightKg });
   useWorkoutFeedback(tracker, settings);
+  // Owned here so the chest strap stays connected across tab switches.
+  const heartRate = useHeartRateMonitor(settings.heartRateDevice);
   // Selected RoburformaAI session; owned here so its step guide survives tab switches.
   const [plannedSession, setPlannedSession] = useState<PlannedSession | null>(null);
   usePlannedSessionCoach(tracker, plannedSession, settings);
@@ -155,6 +158,7 @@ function AppContent() {
               onWorkoutComplete={handleWorkoutComplete}
               plannedSession={plannedSession}
               onSelectPlannedSession={setPlannedSession}
+              heartRate={heartRate}
             />
           )}
           {activeTab === 'history' && (
@@ -166,7 +170,11 @@ function AppContent() {
           )}
           {activeTab === 'stats' && <StatsScreen workouts={workouts} />}
           {activeTab === 'settings' && (
-            <SettingsScreen workouts={workouts} onWorkoutsImported={reloadWorkouts} />
+            <SettingsScreen
+              workouts={workouts}
+              onWorkoutsImported={reloadWorkouts}
+              heartRate={heartRate}
+            />
           )}
         </View>
 

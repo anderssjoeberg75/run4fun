@@ -9,6 +9,8 @@ export interface GeoPoint {
   timestamp: number; // Unix ms
   /** First point after a pause/GPS gap: no distance or time is counted from the previous point. */
   segmentStart?: boolean;
+  /** Heart rate (bpm) from a connected chest strap when the point was recorded. */
+  heartRate?: number | null;
 }
 
 export interface KilometerSplit {
@@ -29,6 +31,9 @@ export interface Workout {
   avgSpeedKmh: number;
   caloriesEstimate: number;
   elevationGainMeters: number;
+  /** From a chest strap; absent when no heart rate was recorded. */
+  avgHeartRate?: number | null;
+  maxHeartRate?: number | null;
   route: GeoPoint[];
   splits: KilometerSplit[];
   notes?: string;
@@ -75,4 +80,11 @@ export interface AppSettings {
   keepAwake: boolean;
   haptics: boolean;
   theme: ThemePreference;
+  /** Paired Bluetooth heart rate strap, reconnected automatically. */
+  heartRateDevice: HeartRateDevice | null;
+}
+
+export interface HeartRateDevice {
+  id: string;
+  name: string;
 }

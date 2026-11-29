@@ -231,6 +231,12 @@ export function WorkoutDetailModal({
             />
             <StatTile label="Höjdmeter" value={`+${workout.elevationGainMeters} m`} />
             <StatTile label="Kalorier" value={`${workout.caloriesEstimate} kcal`} />
+            {typeof workout.avgHeartRate === 'number' && (
+              <StatTile label="Snittpuls" value={`${workout.avgHeartRate} bpm`} />
+            )}
+            {typeof workout.maxHeartRate === 'number' && (
+              <StatTile label="Maxpuls" value={`${workout.maxHeartRate} bpm`} />
+            )}
           </View>
 
           {!editing && workout.notes ? (

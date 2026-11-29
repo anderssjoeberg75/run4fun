@@ -48,7 +48,18 @@
           "isIosBackgroundLocationEnabled": true
         }
       ],
-      "expo-font"
+      "expo-font",
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": false,
+          "modes": [
+            "central"
+          ],
+          "neverForLocation": true,
+          "bluetoothAlwaysPermission": "Run4fun använder Bluetooth för att läsa pulsen från ditt pulsband under passet."
+        }
+      ]
     ]
   }
 }
