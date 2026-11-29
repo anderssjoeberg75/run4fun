@@ -2,6 +2,16 @@
 
 En Runkeeper-inspirerad träningsapp byggd med **React Native + Expo + TypeScript**, som kör dina planerade pass från **RoburformaAI**.
 
+## Skärmdumpar
+
+| Spåra | Historik | Passdetaljer |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/spara.png" width="240" alt="Spåra: karta, tid, distans och tempo"> | <img src="docs/screenshots/historik.png" width="240" alt="Historik med sparade pass och mini-ruttkartor"> | <img src="docs/screenshots/passdetaljer.png" width="240" alt="Passdetaljer med karta, statistik och kilometertider"> |
+| **Statistik** | **Profil** | **Inställningar** |
+| <img src="docs/screenshots/statistik.png" width="240" alt="Statistik med veckomål och 7-dagarsdiagram"> | <img src="docs/screenshots/profil.png" width="240" alt="Profil med vikt, ålder, maxpuls, vilopuls och pulszoner"> | <img src="docs/screenshots/installningar.png" width="240" alt="Inställningar med RoburformaAI-inloggning och val under passet"> |
+
+<sub>Tagna från webbversionen i mobilstorlek med exempelpass. Livepuls och stegfrekvens visas bara i mobilappen, och kartbakgrunden saknas här.</sub>
+
 ## Funktioner i grunden
 
 - **Live GPS-spårning (`Spåra`)**: Karta med rutt i realtid, tid, distans, aktuellt tempo, snittempo, aktivitetstyp (Löpning, Trail, Promenad, Cykling) samt inbyggd **GPS-simulator** för snabb testning inomhus/i emulator/på webb.
@@ -16,23 +26,54 @@ En Runkeeper-inspirerad träningsapp byggd med **React Native + Expo + TypeScrip
 
 ## Kom igång
 
-```bash
-# Starta Expo utvecklingsserver (skanna QR-kod med Expo Go i mobilen)
-npm start
+Appen använder egna native-moduler (Bluetooth för pulsband och stegräknare) och fungerar därför
+**inte i Expo Go**. Bygg en egen app (development build) eller kör webbversionen:
 
-# Eller starta direkt för Android / iOS / Web
+```bash
+npm install
+
+# Bygg och starta på ansluten Android-enhet/emulator respektive iOS-simulator
 npm run android
 npm run ios
+
+# Webbversion i webbläsaren (GPS-simulator, utan pulsband/stegräknare och RoburformaAI)
 npm run web
+
+# Expo-server för en redan installerad development build
+npm start
 ```
+
+### Bygga APK med EAS
+
+```bash
+eas build --platform android --profile production
+```
+
+## Utveckling och tester
+
+| Kommando | Vad |
+| --- | --- |
+| `npm test` | Enhetstester (`tsx --test`, `src/**/*.test.ts`) och hook-tester (Jest, `src/**/*.spec.ts`) |
+| `npm run typecheck` | TypeScript i strikt läge (`tsc --noEmit`) |
+| `npm run lint` | Expo ESLint – 0 fel och 0 varningar krävs |
+| `npx expo-doctor` | Kontroll av beroenden och konfiguration |
+| `npx expo export --platform web --output-dir dist-web && npm run e2e` | E2E-röktest mot webbversionen med Playwright |
+
+Logik som går att testa (GPS, splits, puls, stegfrekvens, pulszoner, RoburformaAI-tolkning) ligger som
+rena funktioner i `src/utils/` och `src/services/` med tester bredvid. Inga API-nycklar eller hemligheter
+checkas in.
 
 ### Android-build: Google Maps API-nyckel
 
 Kartan på Android (`react-native-maps`) kräver en Google Maps API-nyckel. Den checkas inte in utan läses från miljövariabeln `GOOGLE_MAPS_API_KEY` i `app.config.js`, t.ex. som EAS-secret:
 
 ```bash
-eas env:create --name GOOGLE_MAPS_API_KEY --value <din-nyckel> --visibility secret
+eas env:create --name GOOGLE_MAPS_API_KEY --value <din-nyckel> --visibility secret --environment production
 ```
+
+Vid lokalt bygge: `GOOGLE_MAPS_API_KEY=<din-nyckel> npm run android`. Begränsa nyckeln i Google Cloud
+Console till Android-appen `com.anderssjoeberg.run4fun` (paketnamn + SHA-1 från `eas credentials`) och
+till API:t *Maps SDK for Android*.
 
 ### Bakgrundsspårning
 
@@ -68,5 +109,20 @@ under `Inställningar → RoburformaAI`. Mer behövs inte.
 | Hämta pulszoner | `GET /api/v1/external/heart-rate-zones` |
 | Logga genomfört pass | `POST /api/v1/external/activities` |
 
+### Datalagring
+
+- **I telefonen**: Pass, inställningar och profil sparas lokalt i appen. RoburformaAI-nyckeln ligger i telefonens säkra nyckelförråd.
+- **Hos RoburformaAI**: Databasen för RoburformaAI kommer troligen att placeras i **Frankrike** (inom EU), så att data som skickas dit – inloggning, planerade pass, pulszoner och loggade pass – lagras inom EU enligt GDPR.
+
 > Webbversionen (`npm run web`) kan inte nå RoburformaAI eftersom servern inte tillåter anrop från
 > andra webbadresser (CORS). Använd appen på telefonen.
+
+## På gång: aktiv coach under passet
+
+Pulsband, stegfrekvens och pulszoner finns nu på plats. Nästa steg är en coach som räknar direkt i
+telefonen (fungerar utan nät) och anpassar sina råd efter hur kroppen svarar:
+
+- [#8 Pulszoner med röstfeedback](https://github.com/anderssjoeberg75/run4fun/issues/8) – säger till när pulsen ligger över eller under passets målzon
+- [#9 Automatisk farthållare](https://github.com/anderssjoeberg75/run4fun/issues/9) – hjälper dig hålla ett måltempo
+- [#10 Virtuell hare](https://github.com/anderssjoeberg75/run4fun/issues/10) – springer i måltempot och visar om du ligger före eller efter
+- [#11 Tips om stegfrekvens](https://github.com/anderssjoeberg75/run4fun/issues/11) – säger till när stegfrekvensen är låg eller sjunker
