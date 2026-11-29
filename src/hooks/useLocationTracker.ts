@@ -17,13 +17,25 @@ import {
   calculateTotalDistance,
   estimateCalories,
   generateSimulatedPoint,
+  isAccurateEnough,
+  isMoving,
   shouldAcceptPoint,
+  AUTO_PAUSE_AFTER_MS,
 } from '../utils/geo';
 
 export type TrackingStatus = 'idle' | 'tracking' | 'paused';
 
+export interface TrackerOptions {
+  /** Pause the clock automatically while standing still. */
+  autoPause?: boolean;
+  /** Body weight for the calorie estimate. */
+  weightKg?: number;
+}
+
 export interface TrackerState {
   status: TrackingStatus;
+  /** True while tracking but automatically paused because the athlete stands still. */
+  autoPaused: boolean;
   activityType: ActivityType;
   setActivityType: (type: ActivityType) => void;
   simulationMode: boolean;
@@ -69,8 +81,9 @@ if (SUPPORTS_BACKGROUND) {
   );
 }
 
-export function useLocationTracker(): TrackerState {
+export function useLocationTracker({ autoPause = false, weightKg = 75 }: TrackerOptions = {}): TrackerState {
   const [status, setStatus] = useState<TrackingStatus>('idle');
+  const [autoPaused, setAutoPaused] = useState<boolean>(false);
   const [activityType, setActivityType] = useState<ActivityType>('run');
   const [simulationMode, setSimulationMode] = useState<boolean>(Platform.OS === 'web');
   const [route, setRoute] = useState<GeoPoint[]>([]);
@@ -91,15 +104,49 @@ export function useLocationTracker(): TrackerState {
   const runningSinceRef = useRef<number | null>(null);
   // Set on resume: the next fix starts a new segment so the pause is not counted.
   const newSegmentRef = useRef<boolean>(false);
+  // Auto-pause bookkeeping
+  const autoPauseRef = useRef<boolean>(autoPause);
+  const autoPausedRef = useRef<boolean>(false);
+  const lastMovingAtRef = useRef<number>(0);
+  const lastFixRef = useRef<GeoPoint | null>(null);
+  const weightKgRef = useRef<number>(weightKg);
+
+  useEffect(() => {
+    autoPauseRef.current = autoPause;
+    weightKgRef.current = weightKg;
+  }, [autoPause, weightKg]);
 
   const currentActiveMs = useCallback(() => {
     const running = runningSinceRef.current;
     return activeMsRef.current + (running !== null ? Date.now() - running : 0);
   }, []);
 
+  const enterAutoPause = useCallback(() => {
+    if (runningSinceRef.current !== null) {
+      activeMsRef.current += Date.now() - runningSinceRef.current;
+      runningSinceRef.current = null;
+    }
+    autoPausedRef.current = true;
+    setAutoPaused(true);
+  }, []);
+
+  const shouldAutoPause = () =>
+    autoPauseRef.current &&
+    !autoPausedRef.current &&
+    runningSinceRef.current !== null &&
+    Date.now() - lastMovingAtRef.current > AUTO_PAUSE_AFTER_MS;
+
   const tick = useCallback(() => {
+    if (shouldAutoPause()) enterAutoPause();
     setElapsedSeconds(Math.floor(currentActiveMs() / 1000));
-  }, [currentActiveMs]);
+  }, [currentActiveMs, enterAutoPause]);
+
+  const resetAutoPause = () => {
+    autoPausedRef.current = false;
+    lastMovingAtRef.current = Date.now();
+    lastFixRef.current = null;
+    setAutoPaused(false);
+  };
 
   const stopWatchers = useCallback(() => {
     if (locationSubRef.current) {
@@ -173,27 +220,55 @@ export function useLocationTracker(): TrackerState {
     };
   }, [simulationMode]);
 
-  const appendPoints = useCallback((incoming: GeoPoint[]) => {
-    if (incoming.length === 0) return;
-    setCurrentLocation(incoming[incoming.length - 1]);
-    const startSegment = newSegmentRef.current;
-    newSegmentRef.current = false;
+  const appendPoints = useCallback(
+    (raw: GeoPoint[]) => {
+      const incoming = raw.filter(isAccurateEnough);
+      if (incoming.length === 0) return;
+      setCurrentLocation(incoming[incoming.length - 1]);
 
-    setRoute((prev) => {
-      const next = prev.slice();
-      incoming.forEach((pt, i) => {
-        const last = next[next.length - 1];
-        if (!last) {
-          next.push(pt);
-        } else if (i === 0 && startSegment) {
-          next.push({ ...pt, segmentStart: true });
-        } else if (shouldAcceptPoint(last, pt)) {
-          next.push(pt);
-        }
+      // Movement detection runs on every fix, also while auto-paused.
+      let moving = false;
+      let prevFix = lastFixRef.current;
+      for (const pt of incoming) {
+        if (prevFix && isMoving(prevFix, pt)) moving = true;
+        prevFix = pt;
+      }
+      lastFixRef.current = prevFix;
+      if (moving) lastMovingAtRef.current = Date.now();
+
+      if (autoPausedRef.current) {
+        if (!moving) return;
+        // Moving again: resume the clock and start a new route segment.
+        autoPausedRef.current = false;
+        setAutoPaused(false);
+        newSegmentRef.current = true;
+        runningSinceRef.current = Date.now();
+      } else if (shouldAutoPause()) {
+        // Also checked here because JS timers do not run in the background.
+        enterAutoPause();
+        return;
+      }
+
+      const startSegment = newSegmentRef.current;
+      newSegmentRef.current = false;
+
+      setRoute((prev) => {
+        const next = prev.slice();
+        incoming.forEach((pt, i) => {
+          const last = next[next.length - 1];
+          if (!last) {
+            next.push(pt);
+          } else if (i === 0 && startSegment) {
+            next.push({ ...pt, segmentStart: true });
+          } else if (shouldAcceptPoint(last, pt)) {
+            next.push(pt);
+          }
+        });
+        return next.length === prev.length ? prev : next;
       });
-      return next.length === prev.length ? prev : next;
-    });
-  }, []);
+    },
+    [enterAutoPause]
+  );
 
   const startBackgroundUpdates = useCallback(async (): Promise<boolean> => {
     if (!SUPPORTS_BACKGROUND) return false;
@@ -281,6 +356,7 @@ export function useLocationTracker(): TrackerState {
     activeMsRef.current = 0;
     runningSinceRef.current = null;
     newSegmentRef.current = false;
+    resetAutoPause();
     setRoute([]);
     setElapsedSeconds(0);
     setStatus('tracking');
@@ -298,12 +374,15 @@ export function useLocationTracker(): TrackerState {
 
   const pause = useCallback(() => {
     stopWatchers();
+    autoPausedRef.current = false;
+    setAutoPaused(false);
     tick();
     setStatus('paused');
   }, [stopWatchers, tick]);
 
   const resume = useCallback(async () => {
     newSegmentRef.current = true;
+    resetAutoPause();
     setStatus('tracking');
     if (!(await beginRecordingStreams())) {
       setStatus('paused');
@@ -316,6 +395,8 @@ export function useLocationTracker(): TrackerState {
     simStepRef.current = 0;
     activeMsRef.current = 0;
     newSegmentRef.current = false;
+    autoPausedRef.current = false;
+    setAutoPaused(false);
     setStatus('idle');
     setRoute([]);
     setElapsedSeconds(0);
@@ -348,7 +429,7 @@ export function useLocationTracker(): TrackerState {
       distanceMeters: totalDistance,
       avgPaceSecondsPerKm: calculatePaceSecondsPerKm(totalDistance, durationSeconds),
       avgSpeedKmh: calculateSpeedKmh(totalDistance, durationSeconds),
-      caloriesEstimate: estimateCalories(activityType, durationSeconds),
+      caloriesEstimate: estimateCalories(activityType, durationSeconds, weightKgRef.current, totalDistance),
       elevationGainMeters: calculateElevationGain(route),
       route,
       splits: calculateSplits(route),
@@ -367,6 +448,7 @@ export function useLocationTracker(): TrackerState {
 
   return {
     status,
+    autoPaused,
     activityType,
     setActivityType,
     simulationMode,

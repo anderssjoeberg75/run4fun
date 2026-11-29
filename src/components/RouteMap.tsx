@@ -3,7 +3,8 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import MapView, { Marker, Polyline, Region } from 'react-native-maps';
 import { Ionicons } from '@expo/vector-icons';
 import { GeoPoint } from '../types/workout';
-import { colors } from '../theme';
+import { Palette } from '../theme';
+import { useTheme } from '../context/SettingsContext';
 
 interface RouteMapProps {
   route: GeoPoint[];
@@ -24,9 +25,12 @@ export function RouteMap({
   route,
   currentLocation,
   followUser = false,
-  strokeColor = colors.primary,
+  strokeColor: strokeColorProp,
   height = 280,
 }: RouteMapProps) {
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const strokeColor = strokeColorProp ?? colors.primary;
   const mapRef = useRef<MapView | null>(null);
 
   // Set when the user pans the map; auto-follow pauses until they tap "center".
@@ -99,6 +103,8 @@ export function RouteMap({
         initialRegion={initialRegion}
         showsUserLocation={false}
         showsCompass
+        userInterfaceStyle={isDark ? 'dark' : 'light'}
+        accessibilityLabel={`Karta med rutt, ${route.length} punkter`}
         onPanDrag={() => setUserPanned(true)}
       >
         {coordinates.length >= 2 && (
@@ -139,6 +145,7 @@ export function RouteMap({
         <Pressable
           style={styles.locateBtn}
           onPress={handleCenterOnLocation}
+          accessibilityRole="button"
           accessibilityLabel="Centrera på min position"
         >
           <Ionicons name="locate" size={20} color={colors.teal} />
@@ -148,7 +155,8 @@ export function RouteMap({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: Palette) =>
+  StyleSheet.create({
   container: {
     width: '100%',
     borderRadius: 16,

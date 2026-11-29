@@ -7,6 +7,7 @@ import {
   calculateSplits,
   calculateTotalDistance,
   estimateCalories,
+  isAccurateEnough,
   generateSimulatedPoint,
   haversineMeters,
 } from './geo';
@@ -36,15 +37,21 @@ describe('geo utils', () => {
     assert.ok(total > 200 && total < 300, `Expected ~222m, got ${total}`);
   });
 
-  it('calculateElevationGain counts positive gains > 0.5m', () => {
-    const points: GeoPoint[] = [
-      { latitude: 59, longitude: 18, altitude: 10, timestamp: 1000 },
-      { latitude: 59, longitude: 18, altitude: 12.5, timestamp: 2000 }, // +2.5m
-      { latitude: 59, longitude: 18, altitude: 11.0, timestamp: 3000 }, // downhill
-      { latitude: 59, longitude: 18, altitude: 11.2, timestamp: 4000 }, // +0.2m (ignored <= 0.5)
-      { latitude: 59, longitude: 18, altitude: 15.0, timestamp: 5000 }, // +3.8m
-    ];
-    assert.equal(calculateElevationGain(points), 6); // 2.5 + 3.8 = 6.3 rounded to 6
+  it('calculateElevationGain ignores GPS altitude noise but counts real climbs', () => {
+    const at = (altitude: number, i: number): GeoPoint => ({
+      latitude: 59,
+      longitude: 18,
+      altitude,
+      timestamp: i * 1000,
+    });
+    // ±2 m jitter around a flat 10 m: no real climb
+    const noisy = [10, 12, 9, 11.5, 8.5, 12, 10, 11, 9, 12].map(at);
+    assert.equal(calculateElevationGain(noisy), 0);
+
+    // A steady 20 m climb with jitter on top
+    const climb = Array.from({ length: 30 }, (_, i) => at(10 + i * (20 / 29) + (i % 2 ? 1.5 : -1.5), i));
+    const gain = calculateElevationGain(climb);
+    assert.ok(gain >= 15 && gain <= 20, `Expected ~18m, got ${gain}`);
   });
 
   it('calculatePaceSecondsPerKm handles valid and edge cases', () => {
@@ -64,6 +71,15 @@ describe('geo utils', () => {
     // 1 hour run at 75kg: MET 9.8 * 75 * 1 = ~735
     const cal = estimateCalories('run', 3600, 75);
     assert.equal(cal, 735);
+  });
+
+  it('estimateCalories scales with speed and weight', () => {
+    const slow = estimateCalories('run', 3600, 75, 8000); // 8 km/h
+    const fast = estimateCalories('run', 3600, 75, 12000); // 12 km/h
+    assert.ok(fast > slow);
+    assert.equal(estimateCalories('run', 3600, 60, 10000) < estimateCalories('run', 3600, 90, 10000), true);
+    // Easy cycling burns far less than the old flat MET suggested
+    assert.ok(estimateCalories('cycle', 3600, 75, 14000) < estimateCalories('cycle', 3600, 75, 28000));
   });
 
   it('calculateSplits creates kilometer splits', () => {
@@ -94,5 +110,11 @@ describe('geo utils', () => {
     assert.ok(pt.longitude > 10 && pt.longitude < 25);
     assert.ok(typeof pt.altitude === 'number');
     assert.ok(pt.timestamp > 0);
+  });
+
+  it('isAccurateEnough rejects poor fixes but accepts unknown accuracy', () => {
+    assert.equal(isAccurateEnough({ latitude: 59, longitude: 18, timestamp: 0 }), true);
+    assert.equal(isAccurateEnough({ latitude: 59, longitude: 18, timestamp: 0, accuracy: 8 }), true);
+    assert.equal(isAccurateEnough({ latitude: 59, longitude: 18, timestamp: 0, accuracy: 60 }), false);
   });
 });

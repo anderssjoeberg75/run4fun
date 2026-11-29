@@ -105,3 +105,19 @@ export const ACTIVITY_META: Record<
   walk: { label: 'Promenad', icon: 'footsteps-outline', color: '#2DD4BF', met: 3.8 },
   cycle: { label: 'Cykling', icon: 'bicycle-outline', color: '#A78BFA', met: 7.5 },
 };
+
+export type DistanceUnit = 'km' | 'mi';
+export type ThemePreference = 'system' | 'dark' | 'light';
+
+export interface AppSettings {
+  /** Body weight used for calorie estimates. */
+  weightKg: number;
+  units: DistanceUnit;
+  /** Weekly distance goal, stored in kilometres regardless of display unit. */
+  weeklyGoalKm: number;
+  voiceCoach: boolean;
+  autoPause: boolean;
+  keepAwake: boolean;
+  haptics: boolean;
+  theme: ThemePreference;
+}

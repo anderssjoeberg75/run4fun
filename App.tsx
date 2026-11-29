@@ -1,24 +1,29 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Workout } from './src/types/workout';
-import { colors } from './src/theme';
+import { Palette } from './src/theme';
+import { SettingsProvider, useSettings, useTheme } from './src/context/SettingsContext';
 import {
   loadIntegrationConfig,
   localWorkoutRepository,
 } from './src/storage/workoutRepository';
 import { dispatchWorkoutEvent } from './src/services/integrations';
 import { uploadWorkoutToStrava } from './src/services/strava';
+import { processDeliveryQueue, syncCompletedWorkout } from './src/services/deliveryQueue';
+import { estimateCalories } from './src/utils/geo';
 import { TrackScreen } from './src/screens/TrackScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
 import { StatsScreen } from './src/screens/StatsScreen';
 import { IntegrationsScreen } from './src/screens/IntegrationsScreen';
-import { WorkoutDetailModal } from './src/components/WorkoutDetailModal';
+import { SettingsScreen } from './src/screens/SettingsScreen';
+import { WorkoutDetailModal, WorkoutEdits } from './src/components/WorkoutDetailModal';
 import { useLocationTracker } from './src/hooks/useLocationTracker';
+import { useWorkoutFeedback } from './src/hooks/useWorkoutFeedback';
 
-type TabKey = 'track' | 'history' | 'stats' | 'integrations';
+type TabKey = 'track' | 'history' | 'stats' | 'integrations' | 'settings';
 
 const TABS: {
   key: TabKey;
@@ -35,14 +40,30 @@ const TABS: {
     icon: 'git-network-outline',
     activeIcon: 'git-network',
   },
+  { key: 'settings', label: 'Inställningar', icon: 'settings-outline', activeIcon: 'settings' },
 ];
 
+/** How often the retry queue is checked while the app is open. */
+const QUEUE_INTERVAL_MS = 60_000;
+
 export default function App() {
+  return (
+    <SettingsProvider>
+      <AppContent />
+    </SettingsProvider>
+  );
+}
+
+function AppContent() {
+  const { colors, isDark } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { settings } = useSettings();
   const [activeTab, setActiveTab] = useState<TabKey>('track');
   const [workouts, setWorkouts] = useState<Workout[]>([]);
   const [selectedWorkout, setSelectedWorkout] = useState<Workout | null>(null);
   // Owned by App (not TrackScreen) so an active workout survives switching tabs.
-  const tracker = useLocationTracker();
+  const tracker = useLocationTracker({ autoPause: settings.autoPause, weightKg: settings.weightKg });
+  useWorkoutFeedback(tracker, settings);
 
   const reloadWorkouts = useCallback(async () => {
     const loaded = await localWorkoutRepository.getAll();
@@ -50,47 +71,45 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    reloadWorkouts();
+    let cancelled = false;
+    localWorkoutRepository.getAll().then((loaded) => {
+      if (!cancelled) setWorkouts(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Retry failed integration deliveries: at launch, when returning to the app, and periodically.
+  useEffect(() => {
+    const run = () => {
+      processDeliveryQueue()
+        .then((r) => (r.delivered > 0 ? reloadWorkouts() : undefined))
+        .catch((err: unknown) => console.warn('Delivery queue failed:', err));
+    };
+    run();
+    const timer = setInterval(run, QUEUE_INTERVAL_MS);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') run();
+    });
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
   }, [reloadWorkouts]);
-
-  /** Pushes a newly saved workout to REST/webhooks and Strava. Runs in the background. */
-  const syncCompletedWorkout = useCallback(
-    async (workout: Workout) => {
-      const config = await loadIntegrationConfig();
-
-      if (config.autoSyncOnComplete) {
-        const result = await dispatchWorkoutEvent('workout.completed', workout, config);
-        if (result.anySuccess) {
-          await localWorkoutRepository.patch(workout.id, { syncedAt: new Date().toISOString() });
-        }
-      }
-
-      if (config.strava?.enabled && config.strava?.autoSync && config.strava?.accessToken) {
-        const stravaRes = await uploadWorkoutToStrava(workout, config.strava);
-        if (stravaRes.success) {
-          await localWorkoutRepository.patch(workout.id, {
-            stravaSyncedAt: new Date().toISOString(),
-            stravaUploadId: stravaRes.uploadId ?? null,
-            stravaActivityId: stravaRes.activityId ?? null,
-          });
-        }
-      }
-
-      await reloadWorkouts();
-    },
-    [reloadWorkouts]
-  );
 
   /** Saves locally and returns as soon as the workout is safe; syncing continues in the background. */
   const handleWorkoutComplete = useCallback(
     async (workout: Workout) => {
       await localWorkoutRepository.save(workout);
       await reloadWorkouts();
-      syncCompletedWorkout(workout).catch((err: unknown) => {
-        console.warn('Background sync failed:', err);
-      });
+      syncCompletedWorkout(workout)
+        .then(reloadWorkouts)
+        .catch((err: unknown) => {
+          console.warn('Background sync failed:', err);
+        });
     },
-    [reloadWorkouts, syncCompletedWorkout]
+    [reloadWorkouts]
   );
 
   const handleSyncWorkoutNow = useCallback(
@@ -147,6 +166,24 @@ export default function App() {
     [reloadWorkouts, workouts]
   );
 
+  const handleUpdateWorkout = useCallback(
+    async (workout: Workout, edits: WorkoutEdits) => {
+      const changes: Partial<Workout> = { ...edits };
+      if (edits.activityType !== workout.activityType) {
+        changes.caloriesEstimate = estimateCalories(
+          edits.activityType,
+          workout.durationSeconds,
+          settings.weightKg,
+          workout.distanceMeters
+        );
+      }
+      const updated = await localWorkoutRepository.patch(workout.id, changes);
+      if (updated) setSelectedWorkout(updated);
+      await reloadWorkouts();
+    },
+    [reloadWorkouts, settings.weightKg]
+  );
+
   const handleSeedDemo = useCallback(async () => {
     const seeded = await localWorkoutRepository.seedDemoWorkouts();
     setWorkouts(seeded);
@@ -155,7 +192,7 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
-        <StatusBar style="light" />
+        <StatusBar style={isDark ? 'light' : 'dark'} />
 
         <View style={styles.content}>
           {activeTab === 'track' && (
@@ -170,9 +207,12 @@ export default function App() {
           )}
           {activeTab === 'stats' && <StatsScreen workouts={workouts} />}
           {activeTab === 'integrations' && <IntegrationsScreen />}
+          {activeTab === 'settings' && (
+            <SettingsScreen workouts={workouts} onWorkoutsImported={reloadWorkouts} />
+          )}
         </View>
 
-        <View style={styles.tabBar}>
+        <View style={styles.tabBar} accessibilityRole="tablist">
           {TABS.map((tab) => {
             const active = activeTab === tab.key;
             return (
@@ -180,13 +220,20 @@ export default function App() {
                 key={tab.key}
                 style={styles.tabItem}
                 onPress={() => setActiveTab(tab.key)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={tab.label}
               >
                 <Ionicons
                   name={active ? tab.activeIcon : tab.icon}
                   size={22}
                   color={active ? colors.primary : colors.textMuted}
                 />
-                <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
+                <Text
+                  style={[styles.tabLabel, active && styles.tabLabelActive]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
                   {tab.label}
                 </Text>
               </Pressable>
@@ -195,18 +242,22 @@ export default function App() {
         </View>
 
         <WorkoutDetailModal
+          // Remount per workout so edit state never leaks between workouts
+          key={selectedWorkout?.id ?? 'none'}
           workout={selectedWorkout}
           onClose={() => setSelectedWorkout(null)}
           onDelete={handleDeleteWorkout}
           onSyncNow={handleSyncWorkoutNow}
           onSyncStrava={handleSyncStravaNow}
+          onUpdate={handleUpdateWorkout}
         />
       </SafeAreaView>
     </SafeAreaProvider>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: Palette) =>
+  StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: colors.bg,
@@ -224,6 +275,7 @@ const styles = StyleSheet.create({
   },
   tabItem: {
     flex: 1,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,

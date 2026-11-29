@@ -3,11 +3,14 @@ import {
   IntegrationDeliveryLog,
   IntegrationEventEnvelope,
   IntegrationEventType,
+  WebhookEndpoint,
   Workout,
 } from '../types/workout';
 import {
   appendIntegrationLogs,
+  enqueueDeliveries,
   loadIntegrationConfig,
+  NewDelivery,
 } from '../storage/workoutRepository';
 import { hmacSha256Hex } from '../utils/hmac';
 
@@ -61,11 +64,28 @@ export function buildWorkoutPayload(workout: Workout) {
 }
 
 /**
- * Signature header for webhook receivers: `sha256=<hex HMAC-SHA256 of the raw body>`.
- * The secret itself is never sent over the wire.
+ * Signature header for webhook receivers:
+ * `t=<unix seconds>,sha256=<hex HMAC-SHA256 of "<t>.<raw body>">`.
+ * Including the timestamp lets receivers reject replayed requests. The secret itself
+ * is never sent over the wire.
  */
-export function signWebhookBody(secret: string, body: string): string {
-  return `sha256=${hmacSha256Hex(secret, body)}`;
+export function signWebhookBody(
+  secret: string,
+  body: string,
+  timestampSeconds = Math.floor(Date.now() / 1000)
+): string {
+  return `t=${timestampSeconds},sha256=${hmacSha256Hex(secret, `${timestampSeconds}.${body}`)}`;
+}
+
+export interface DeliveryResult {
+  ok: boolean;
+  status: number | null;
+  message: string;
+}
+
+/** Network errors, timeouts, 408, 429 and 5xx are worth retrying; other 4xx are not. */
+export function isRetryableStatus(status: number | null): boolean {
+  return status === null || status === 408 || status === 429 || status >= 500;
 }
 
 async function postJsonWithTimeout(
@@ -74,7 +94,7 @@ async function postJsonWithTimeout(
   headers: Record<string, string>,
   signingSecret?: string,
   timeoutMs = 8000
-): Promise<{ ok: boolean; status: number | null; message: string }> {
+): Promise<DeliveryResult> {
   const json = JSON.stringify(body);
   if (signingSecret) {
     headers = { ...headers, 'X-Run4fun-Signature': signWebhookBody(signingSecret, json) };
@@ -115,15 +135,74 @@ async function postJsonWithTimeout(
   }
 }
 
+export function restWorkoutsUrl(config: IntegrationConfig): string | null {
+  const base = config.restApiBaseUrl.trim().replace(/\/+$/, '');
+  return base ? `${base}/workouts` : null;
+}
+
+/** POSTs a workout payload to the REST API. Idempotency-Key lets the server drop duplicates on retry. */
+export function sendToRestApi(
+  config: IntegrationConfig,
+  event: IntegrationEventType,
+  workoutId: string,
+  payload: unknown
+): Promise<DeliveryResult> {
+  const url = restWorkoutsUrl(config)!;
+  const headers: Record<string, string> = { 'Idempotency-Key': `${workoutId}:${event}` };
+  if (config.restApiKey.trim()) {
+    headers.Authorization = `Bearer ${config.restApiKey.trim()}`;
+  }
+  return postJsonWithTimeout(url, payload, headers);
+}
+
+/** POSTs an event envelope to a webhook. Retries reuse the same envelope (and delivery id). */
+export function sendToWebhook(
+  wh: WebhookEndpoint,
+  envelope: IntegrationEventEnvelope
+): Promise<DeliveryResult> {
+  return postJsonWithTimeout(
+    wh.url.trim(),
+    envelope,
+    {
+      'X-Run4fun-Event': envelope.event,
+      'X-Run4fun-Delivery': envelope.id,
+      'Idempotency-Key': envelope.id,
+    },
+    wh.secret?.trim() || undefined
+  );
+}
+
+export function makeDeliveryLog(
+  targetName: string,
+  targetUrl: string,
+  event: IntegrationEventType,
+  result: DeliveryResult,
+  workoutId?: string,
+  note = ''
+): IntegrationDeliveryLog {
+  return {
+    id: makeId('log'),
+    timestamp: new Date().toISOString(),
+    targetName,
+    targetUrl,
+    event,
+    statusCode: result.status,
+    success: result.ok,
+    message: note ? `${result.message} ${note}` : result.message,
+    workoutId,
+  };
+}
+
 /**
  * Dispatches a workout event to the configured REST API (POST /workouts)
- * and all enabled webhooks subscribed to the event.
+ * and all enabled webhooks subscribed to the event. Deliveries that fail with a
+ * temporary error (offline, timeout, 5xx) are queued and retried later.
  */
 export async function dispatchWorkoutEvent(
   event: 'workout.completed' | 'workout.deleted',
   workout: Workout,
   overrideConfig?: IntegrationConfig
-): Promise<{ logs: IntegrationDeliveryLog[]; anySuccess: boolean }> {
+): Promise<{ logs: IntegrationDeliveryLog[]; anySuccess: boolean; queued: number }> {
   const config = overrideConfig ?? (await loadIntegrationConfig());
   const payload =
     event === 'workout.completed'
@@ -132,28 +211,16 @@ export async function dispatchWorkoutEvent(
 
   const envelope = buildEventEnvelope(event, payload);
   const logs: IntegrationDeliveryLog[] = [];
+  const toQueue: NewDelivery[] = [];
+  const retryNote = '(försöker igen senare)';
 
   // 1. Optional REST API sync (only on completed)
-  if (event === 'workout.completed' && config.restApiBaseUrl.trim()) {
-    const baseUrl = config.restApiBaseUrl.trim().replace(/\/+$/, '');
-    const targetUrl = `${baseUrl}/workouts`;
-    const headers: Record<string, string> = {};
-    if (config.restApiKey.trim()) {
-      headers.Authorization = `Bearer ${config.restApiKey.trim()}`;
-    }
-
-    const result = await postJsonWithTimeout(targetUrl, payload, headers);
-    logs.push({
-      id: makeId('log'),
-      timestamp: new Date().toISOString(),
-      targetName: 'REST API',
-      targetUrl,
-      event,
-      statusCode: result.status,
-      success: result.ok,
-      message: result.message,
-      workoutId: workout.id,
-    });
+  const restUrl = restWorkoutsUrl(config);
+  if (event === 'workout.completed' && restUrl) {
+    const result = await sendToRestApi(config, event, workout.id, payload);
+    const retry = !result.ok && isRetryableStatus(result.status);
+    if (retry) toQueue.push({ kind: 'rest', event, workoutId: workout.id, body: payload });
+    logs.push(makeDeliveryLog('REST API', restUrl, event, result, workout.id, retry ? retryNote : ''));
   }
 
   // 2. Enabled webhooks subscribed to this event
@@ -162,36 +229,27 @@ export async function dispatchWorkoutEvent(
   );
 
   for (const wh of activeHooks) {
-    const headers: Record<string, string> = {
-      'X-Run4fun-Event': event,
-      'X-Run4fun-Delivery': envelope.id,
-    };
-    const result = await postJsonWithTimeout(
-      wh.url.trim(),
-      envelope,
-      headers,
-      wh.secret?.trim() || undefined
+    const result = await sendToWebhook(wh, envelope);
+    const retry = !result.ok && isRetryableStatus(result.status);
+    if (retry) {
+      toQueue.push({ kind: 'webhook', event, workoutId: workout.id, webhookId: wh.id, body: envelope });
+    }
+    logs.push(
+      makeDeliveryLog(wh.name || 'Webhook', wh.url.trim(), event, result, workout.id, retry ? retryNote : '')
     );
-    logs.push({
-      id: makeId('log'),
-      timestamp: new Date().toISOString(),
-      targetName: wh.name || 'Webhook',
-      targetUrl: wh.url.trim(),
-      event,
-      statusCode: result.status,
-      success: result.ok,
-      message: result.message,
-      workoutId: workout.id,
-    });
   }
 
   if (logs.length > 0) {
     await appendIntegrationLogs(logs);
   }
+  if (toQueue.length > 0) {
+    await enqueueDeliveries(toQueue);
+  }
 
   return {
     logs,
     anySuccess: logs.some((l) => l.success),
+    queued: toQueue.length,
   };
 }
 

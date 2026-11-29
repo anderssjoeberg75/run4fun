@@ -8,9 +8,11 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { ACTIVITY_META, ActivityType, Workout } from '../types/workout';
-import { colors } from '../theme';
+import { Palette } from '../theme';
+import { useSettings, useTheme } from '../context/SettingsContext';
 import { RoutePreviewSvg } from '../components/RoutePreviewSvg';
-import { formatDistanceKm, formatDuration, formatPace } from '../utils/geo';
+import { formatDuration } from '../utils/geo';
+import { formatDistance, formatPaceForUnit } from '../utils/units';
 
 interface HistoryScreenProps {
   workouts: Workout[];
@@ -31,6 +33,9 @@ export function HistoryScreen({
   onSelectWorkout,
   onSeedDemo,
 }: HistoryScreenProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  const { units } = useSettings().settings;
   const [filter, setFilter] = useState<'all' | ActivityType>('all');
 
   const filtered = useMemo(() => {
@@ -42,10 +47,17 @@ export function HistoryScreen({
     <View style={styles.root}>
       <View style={styles.header}>
         <View>
-          <Text style={styles.title}>Historik</Text>
+          <Text style={styles.title} accessibilityRole="header">
+            Historik
+          </Text>
           <Text style={styles.subtitle}>{workouts.length} sparade pass</Text>
         </View>
-        <Pressable style={styles.demoBtn} onPress={onSeedDemo}>
+        <Pressable
+          style={styles.demoBtn}
+          onPress={onSeedDemo}
+          accessibilityRole="button"
+          accessibilityLabel="Ladda exempelpass"
+        >
           <Ionicons name="sparkles-outline" size={16} color={colors.teal} />
           <Text style={styles.demoBtnText}>Exempelpass</Text>
         </Pressable>
@@ -58,6 +70,9 @@ export function HistoryScreen({
             <Pressable
               key={f.key}
               onPress={() => setFilter(f.key)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              accessibilityLabel={`Filtrera: ${f.label}`}
               style={[styles.filterPill, active && styles.filterPillActive]}
             >
               <Text style={[styles.filterText, active && styles.filterTextActive]}>
@@ -91,7 +106,13 @@ export function HistoryScreen({
           });
 
           return (
-            <Pressable style={styles.card} onPress={() => onSelectWorkout(item)}>
+            <Pressable
+              style={styles.card}
+              onPress={() => onSelectWorkout(item)}
+              accessibilityRole="button"
+              accessibilityLabel={`${item.title}, ${meta.label}, ${dateStr}, ${formatDistance(item.distanceMeters, units)} ${units}, ${formatDuration(item.durationSeconds)}${item.stravaSyncedAt ? ', uppladdat till Strava' : ''}`}
+              accessibilityHint="Öppnar passets detaljer"
+            >
               <RoutePreviewSvg route={item.route} color={meta.color} size={66} />
               <View style={styles.cardBody}>
                 <View style={styles.cardTop}>
@@ -115,13 +136,13 @@ export function HistoryScreen({
                 </Text>
                 <View style={styles.metricsRow}>
                   <Text style={styles.metricHighlight}>
-                    {formatDistanceKm(item.distanceMeters)} km
+                    {formatDistance(item.distanceMeters, units)} {units}
                   </Text>
                   <Text style={styles.metricMuted}>
                     {formatDuration(item.durationSeconds)}
                   </Text>
                   <Text style={styles.metricMuted}>
-                    {formatPace(item.avgPaceSecondsPerKm)} /km
+                    {formatPaceForUnit(item.avgPaceSecondsPerKm, units)} /{units}
                   </Text>
                 </View>
               </View>
@@ -133,7 +154,8 @@ export function HistoryScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: Palette) =>
+  StyleSheet.create({
   root: {
     flex: 1,
     paddingHorizontal: 18,

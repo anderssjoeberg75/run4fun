@@ -48,3 +48,4 @@ yarn-error.*
 graphify-out/
 coverage/
 .pre-commit-cache/
+dist-web/
