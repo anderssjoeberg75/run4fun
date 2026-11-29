@@ -20,6 +20,7 @@ import { PlannedSession } from '../services/roburforma';
 import { usePlannedSessions } from '../hooks/usePlannedSessions';
 import { PlannedSessionGuide, PlannedSessionsPanel } from '../components/PlannedSessions';
 import { HeartRateState } from '../hooks/useHeartRateMonitor';
+import { CadenceState } from '../hooks/useCadence';
 
 interface TrackScreenProps {
   tracker: TrackerState;
@@ -27,6 +28,7 @@ interface TrackScreenProps {
   plannedSession: PlannedSession | null;
   onSelectPlannedSession: (session: PlannedSession | null) => void;
   heartRate: HeartRateState;
+  cadence: CadenceState;
 }
 
 const ACTIVITIES: ActivityType[] = ['run', 'trail', 'walk', 'cycle'];
@@ -37,12 +39,15 @@ export function TrackScreen({
   plannedSession,
   onSelectPlannedSession,
   heartRate,
+  cadence,
 }: TrackScreenProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { units, heartRateDevice } = useSettings().settings;
   const unitUpper = units.toUpperCase();
   const activeMeta = ACTIVITY_META[tracker.activityType];
+  const showCadence =
+    tracker.status !== 'idle' && tracker.activityType !== 'cycle' && cadence.available;
   const planned = usePlannedSessions();
   // Guards against a double tap building and saving the same workout twice.
   const finishingRef = useRef(false);
@@ -193,21 +198,40 @@ export function TrackScreen({
           <Text style={styles.hudBigValue}>
             {formatDuration(tracker.elapsedSeconds)}
           </Text>
-          {heartRateDevice && (
-            <View
-              style={styles.hudPulse}
-              accessible
-              accessibilityLabel={
-                heartRate.bpm !== null ? `Puls ${heartRate.bpm} slag per minut` : 'Ingen puls'
-              }
-            >
-              <Ionicons
-                name={heartRate.bpm !== null ? 'heart' : 'heart-dislike-outline'}
-                size={20}
-                color={heartRate.bpm !== null ? colors.danger : colors.textDim}
-              />
-              <Text style={styles.hudPulseValue}>{heartRate.bpm ?? '--'}</Text>
-              <Text style={styles.hudLabel}>BPM</Text>
+          {(heartRateDevice || showCadence) && (
+            <View style={styles.hudExtras}>
+              {heartRateDevice && (
+                <View
+                  style={styles.hudPulse}
+                  accessible
+                  accessibilityLabel={
+                    heartRate.bpm !== null ? `Puls ${heartRate.bpm} slag per minut` : 'Ingen puls'
+                  }
+                >
+                  <Ionicons
+                    name={heartRate.bpm !== null ? 'heart' : 'heart-dislike-outline'}
+                    size={20}
+                    color={heartRate.bpm !== null ? colors.danger : colors.textDim}
+                  />
+                  <Text style={styles.hudPulseValue}>{heartRate.bpm ?? '--'}</Text>
+                  <Text style={styles.hudLabel}>BPM</Text>
+                </View>
+              )}
+              {showCadence && (
+                <View
+                  style={styles.hudPulse}
+                  accessible
+                  accessibilityLabel={
+                    cadence.spm !== null
+                      ? `Stegfrekvens ${cadence.spm} steg per minut`
+                      : 'Ingen stegfrekvens'
+                  }
+                >
+                  <Ionicons name="footsteps" size={20} color={colors.teal} />
+                  <Text style={styles.hudPulseValue}>{cadence.spm ?? '--'}</Text>
+                  <Text style={styles.hudLabel}>SPM</Text>
+                </View>
+              )}
             </View>
           )}
         </View>
@@ -406,6 +430,10 @@ const createStyles = (colors: Palette) =>
     fontSize: 44,
     fontWeight: '900',
     fontVariant: ['tabular-nums'],
+  },
+  hudExtras: {
+    flexDirection: 'row',
+    gap: 24,
   },
   hudPulse: {
     flexDirection: 'row',

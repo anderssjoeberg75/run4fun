@@ -262,10 +262,13 @@ export function workoutToGpx(workout: Workout): string {
     if (segments.length === 0 || pt.segmentStart) segments.push([]);
     const ele = typeof pt.altitude === 'number' ? `<ele>${pt.altitude.toFixed(1)}</ele>` : '';
     const time = `<time>${new Date(pt.timestamp).toISOString()}</time>`;
-    const hr =
-      typeof pt.heartRate === 'number'
-        ? `<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>${Math.round(pt.heartRate)}</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions>`
-        : '';
+    // Garmin's cad is strides (one foot) per minute, i.e. half the steps per minute.
+    const tpx =
+      (typeof pt.heartRate === 'number' ? `<gpxtpx:hr>${Math.round(pt.heartRate)}</gpxtpx:hr>` : '') +
+      (typeof pt.cadence === 'number' ? `<gpxtpx:cad>${Math.round(pt.cadence / 2)}</gpxtpx:cad>` : '');
+    const hr = tpx
+      ? `<extensions><gpxtpx:TrackPointExtension>${tpx}</gpxtpx:TrackPointExtension></extensions>`
+      : '';
     segments[segments.length - 1].push(
       `      <trkpt lat="${pt.latitude.toFixed(6)}" lon="${pt.longitude.toFixed(6)}">${ele}${time}${hr}</trkpt>`
     );

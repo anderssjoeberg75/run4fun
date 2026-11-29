@@ -11,6 +11,8 @@ export interface GeoPoint {
   segmentStart?: boolean;
   /** Heart rate (bpm) from a connected chest strap when the point was recorded. */
   heartRate?: number | null;
+  /** Steps per minute from the phone's pedometer when the point was recorded. */
+  cadence?: number | null;
 }
 
 export interface KilometerSplit {
@@ -34,6 +36,8 @@ export interface Workout {
   /** From a chest strap; absent when no heart rate was recorded. */
   avgHeartRate?: number | null;
   maxHeartRate?: number | null;
+  /** Average steps per minute; absent when no cadence was recorded. */
+  avgCadence?: number | null;
   route: GeoPoint[];
   splits: KilometerSplit[];
   notes?: string;

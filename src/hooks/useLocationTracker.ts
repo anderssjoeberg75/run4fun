@@ -23,6 +23,7 @@ import {
   AUTO_PAUSE_AFTER_MS,
 } from '../utils/geo';
 import { getLatestHeartRate, summarizeHeartRate } from '../utils/heartRate';
+import { getLatestCadence, summarizeCadence } from '../utils/cadence';
 
 export type TrackingStatus = 'idle' | 'tracking' | 'paused';
 
@@ -224,9 +225,12 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
   const appendPoints = useCallback(
     (raw: GeoPoint[]) => {
       const heartRate = getLatestHeartRate();
-      const incoming = raw
-        .filter(isAccurateEnough)
-        .map((pt) => (heartRate !== null && pt.heartRate == null ? { ...pt, heartRate } : pt));
+      const cadence = getLatestCadence();
+      const incoming = raw.filter(isAccurateEnough).map((pt) => ({
+        ...pt,
+        ...(heartRate !== null && pt.heartRate == null ? { heartRate } : null),
+        ...(cadence !== null && pt.cadence == null ? { cadence } : null),
+      }));
       if (incoming.length === 0) return;
       setCurrentLocation(incoming[incoming.length - 1]);
 
@@ -436,6 +440,7 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
       caloriesEstimate: estimateCalories(activityType, durationSeconds, weightKgRef.current, totalDistance),
       elevationGainMeters: calculateElevationGain(route),
       ...summarizeHeartRate(route),
+      ...summarizeCadence(route),
       route,
       splits: calculateSplits(route),
     };

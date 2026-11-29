@@ -59,6 +59,12 @@
           "neverForLocation": true,
           "bluetoothAlwaysPermission": "Run4fun använder Bluetooth för att läsa pulsen från ditt pulsband under passet."
         }
+      ],
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "Run4fun använder rörelsesensorn för att mäta din stegfrekvens under passet."
+        }
       ]
     ]
   }
