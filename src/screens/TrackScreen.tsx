@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   Alert,
   Pressable,
@@ -11,31 +11,44 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { ACTIVITY_META, ActivityType, Workout } from '../types/workout';
 import { colors } from '../theme';
-import { useLocationTracker } from '../hooks/useLocationTracker';
+import { TrackerState } from '../hooks/useLocationTracker';
 import { RouteMap } from '../components/RouteMap';
 import { formatDistanceKm, formatDuration, formatPace } from '../utils/geo';
 
 interface TrackScreenProps {
+  tracker: TrackerState;
   onWorkoutComplete: (workout: Workout) => Promise<void>;
 }
 
 const ACTIVITIES: ActivityType[] = ['run', 'trail', 'walk', 'cycle'];
 
-export function TrackScreen({ onWorkoutComplete }: TrackScreenProps) {
-  const tracker = useLocationTracker();
+export function TrackScreen({ tracker, onWorkoutComplete }: TrackScreenProps) {
   const activeMeta = ACTIVITY_META[tracker.activityType];
+  // Guards against a double tap building and saving the same workout twice.
+  const finishingRef = useRef(false);
 
   const handleFinish = async () => {
-    const workout = tracker.stopAndBuildWorkout();
-    if (!workout) {
-      Alert.alert('För kort pass', 'Spåra i minst några sekunder innan du sparar.');
-      return;
+    if (finishingRef.current) return;
+    finishingRef.current = true;
+    try {
+      const workout = tracker.stopAndBuildWorkout();
+      if (!workout) {
+        Alert.alert('För kort pass', 'Spåra i minst några sekunder innan du sparar.');
+        return;
+      }
+      try {
+        await onWorkoutComplete(workout);
+      } catch {
+        Alert.alert('Kunde inte spara passet', 'Något gick fel när passet skulle sparas. Försök igen.');
+        return;
+      }
+      Alert.alert(
+        'Pass sparat!',
+        `${workout.title} — ${formatDistanceKm(workout.distanceMeters)} km på ${formatDuration(workout.durationSeconds)}.`
+      );
+    } finally {
+      finishingRef.current = false;
     }
-    await onWorkoutComplete(workout);
-    Alert.alert(
-      'Pass sparat!',
-      `${workout.title} — ${formatDistanceKm(workout.distanceMeters)} km på ${formatDuration(workout.durationSeconds)}.`
-    );
   };
 
   const handleDiscard = () => {

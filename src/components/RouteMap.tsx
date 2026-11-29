@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import MapView, { Marker, Polyline, Region } from 'react-native-maps';
 import { Ionicons } from '@expo/vector-icons';
@@ -29,44 +29,50 @@ export function RouteMap({
 }: RouteMapProps) {
   const mapRef = useRef<MapView | null>(null);
 
-  const coordinates = route.map((pt) => ({
-    latitude: pt.latitude,
-    longitude: pt.longitude,
-  }));
+  // Set when the user pans the map; auto-follow pauses until they tap "center".
+  const [userPanned, setUserPanned] = useState(false);
 
+  const coordinates = useMemo(
+    () =>
+      route.map((pt) => ({
+        latitude: pt.latitude,
+        longitude: pt.longitude,
+      })),
+    [route]
+  );
+
+  const animateTo = (loc: GeoPoint) => {
+    mapRef.current?.animateToRegion(
+      {
+        latitude: loc.latitude,
+        longitude: loc.longitude,
+        latitudeDelta: 0.006,
+        longitudeDelta: 0.006,
+      },
+      350
+    );
+  };
+
+  // Follow the user while tracking (unless they panned away), or centre on them
+  // before any route exists.
   useEffect(() => {
-    if (!mapRef.current) return;
+    if (!currentLocation || userPanned) return;
+    if (followUser || route.length === 0) animateTo(currentLocation);
+  }, [currentLocation, followUser, route.length, userPanned]);
 
-    if ((followUser || coordinates.length === 0) && currentLocation) {
-      mapRef.current.animateToRegion(
-        {
-          latitude: currentLocation.latitude,
-          longitude: currentLocation.longitude,
-          latitudeDelta: 0.006,
-          longitudeDelta: 0.006,
-        },
-        350
-      );
-    } else if (!followUser && coordinates.length >= 2) {
-      mapRef.current.fitToCoordinates(coordinates, {
+  // Fit the whole route once for static (non-follow) maps such as workout details.
+  useEffect(() => {
+    if (!followUser && coordinates.length >= 2) {
+      mapRef.current?.fitToCoordinates(coordinates, {
         edgePadding: { top: 36, right: 36, bottom: 36, left: 36 },
         animated: false,
       });
     }
-  }, [coordinates, currentLocation, followUser]);
+  }, [coordinates, followUser]);
 
   const handleCenterOnLocation = () => {
-    if (mapRef.current && currentLocation) {
-      mapRef.current.animateToRegion(
-        {
-          latitude: currentLocation.latitude,
-          longitude: currentLocation.longitude,
-          latitudeDelta: 0.006,
-          longitudeDelta: 0.006,
-        },
-        350
-      );
-    }
+    setUserPanned(false);
+    if (currentLocation) animateTo(currentLocation);
   };
 
   const initialRegion: Region = currentLocation
@@ -93,6 +99,7 @@ export function RouteMap({
         initialRegion={initialRegion}
         showsUserLocation={false}
         showsCompass
+        onPanDrag={() => setUserPanned(true)}
       >
         {coordinates.length >= 2 && (
           <Polyline

@@ -26,6 +26,7 @@ export function calculateTotalDistance(points: GeoPoint[]): number {
   if (points.length < 2) return 0;
   let total = 0;
   for (let i = 1; i < points.length; i++) {
+    if (points[i].segmentStart) continue;
     total += haversineMeters(points[i - 1], points[i]);
   }
   return total;
@@ -35,6 +36,7 @@ export function calculateElevationGain(points: GeoPoint[]): number {
   if (points.length < 2) return 0;
   let gain = 0;
   for (let i = 1; i < points.length; i++) {
+    if (points[i].segmentStart) continue;
     const prevAlt = points[i - 1].altitude;
     const currAlt = points[i].altitude;
     if (typeof prevAlt === 'number' && typeof currAlt === 'number') {
@@ -45,6 +47,41 @@ export function calculateElevationGain(points: GeoPoint[]): number {
     }
   }
   return Math.round(gain);
+}
+
+/** Fastest speed we accept between two fixes (~108 km/h, covers fast downhill cycling). */
+export const MAX_PLAUSIBLE_SPEED_MPS = 30;
+/** Moves shorter than this are treated as GPS jitter. */
+export const MIN_MOVE_METERS = 2;
+
+/**
+ * Decides whether a new GPS fix should be appended after `prev`.
+ * Uses implied speed rather than raw distance so a GPS gap (tunnel, lost signal)
+ * never makes every following fix look like a teleport.
+ */
+export function shouldAcceptPoint(prev: GeoPoint, next: GeoPoint): boolean {
+  const delta = haversineMeters(prev, next);
+  if (delta < MIN_MOVE_METERS) return false;
+  const dtSeconds = Math.max(1, (next.timestamp - prev.timestamp) / 1000);
+  return delta / dtSeconds <= MAX_PLAUSIBLE_SPEED_MPS;
+}
+
+/**
+ * Rolling pace over the last `windowSize` points of the current segment
+ * (never spans a pause). Returns null when there is not enough data.
+ */
+export function calculateRollingPace(route: GeoPoint[], windowSize = 8): number | null {
+  let start = Math.max(0, route.length - windowSize);
+  for (let i = route.length - 1; i > start; i--) {
+    if (route[i].segmentStart) {
+      start = i;
+      break;
+    }
+  }
+  const windowPts = route.slice(start);
+  if (windowPts.length < 4) return null;
+  const windowSecs = (windowPts[windowPts.length - 1].timestamp - windowPts[0].timestamp) / 1000;
+  return calculatePaceSecondsPerKm(calculateTotalDistance(windowPts), windowSecs);
 }
 
 export function calculatePaceSecondsPerKm(distanceMeters: number, durationSeconds: number): number | null {
@@ -71,9 +108,12 @@ export function calculateSplits(points: GeoPoint[]): KilometerSplit[] {
   const splits: KilometerSplit[] = [];
   let accumulatedMeters = 0;
   let nextKmTarget = 1000;
-  let lastSplitTime = points[0].timestamp;
+  // Active (moving) time in ms; time across pauses is not counted.
+  let activeMs = 0;
+  let lastSplitActiveMs = 0;
 
   for (let i = 1; i < points.length; i++) {
+    if (points[i].segmentStart) continue;
     const segDist = haversineMeters(points[i - 1], points[i]);
     const segTime = Math.max(0, points[i].timestamp - points[i - 1].timestamp);
     accumulatedMeters += segDist;
@@ -81,8 +121,8 @@ export function calculateSplits(points: GeoPoint[]): KilometerSplit[] {
     while (accumulatedMeters >= nextKmTarget && segDist > 0) {
       const overshoot = accumulatedMeters - nextKmTarget;
       const ratio = Math.max(0, Math.min(1, (segDist - overshoot) / segDist));
-      const crossingTime = points[i - 1].timestamp + segTime * ratio;
-      const splitDurationSeconds = Math.max(1, Math.round((crossingTime - lastSplitTime) / 1000));
+      const crossingActiveMs = activeMs + segTime * ratio;
+      const splitDurationSeconds = Math.max(1, Math.round((crossingActiveMs - lastSplitActiveMs) / 1000));
 
       splits.push({
         kilometer: splits.length + 1,
@@ -90,9 +130,10 @@ export function calculateSplits(points: GeoPoint[]): KilometerSplit[] {
         paceSecondsPerKm: splitDurationSeconds,
       });
 
-      lastSplitTime = crossingTime;
+      lastSplitActiveMs = crossingActiveMs;
       nextKmTarget += 1000;
     }
+    activeMs += segTime;
   }
 
   return splits;
@@ -132,12 +173,18 @@ export function formatPace(paceSecondsPerKm: number | null): string {
  * Generates a realistic GPX XML string for exporting a workout to external tools.
  */
 export function workoutToGpx(workout: Workout): string {
-  const trkpts = workout.route
-    .map((pt) => {
-      const ele = typeof pt.altitude === 'number' ? `<ele>${pt.altitude.toFixed(1)}</ele>` : '';
-      const time = `<time>${new Date(pt.timestamp).toISOString()}</time>`;
-      return `      <trkpt lat="${pt.latitude.toFixed(6)}" lon="${pt.longitude.toFixed(6)}">${ele}${time}</trkpt>`;
-    })
+  // Each pause starts a new <trkseg> so importers (e.g. Strava) exclude paused time.
+  const segments: string[][] = [];
+  for (const pt of workout.route) {
+    if (segments.length === 0 || pt.segmentStart) segments.push([]);
+    const ele = typeof pt.altitude === 'number' ? `<ele>${pt.altitude.toFixed(1)}</ele>` : '';
+    const time = `<time>${new Date(pt.timestamp).toISOString()}</time>`;
+    segments[segments.length - 1].push(
+      `      <trkpt lat="${pt.latitude.toFixed(6)}" lon="${pt.longitude.toFixed(6)}">${ele}${time}</trkpt>`
+    );
+  }
+  const trksegs = segments
+    .map((pts) => `    <trkseg>\n${pts.join('\n')}\n    </trkseg>`)
     .join('\n');
 
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -149,9 +196,7 @@ export function workoutToGpx(workout: Workout): string {
   <trk>
     <name>${escapeXml(workout.title)}</name>
     <type>${workout.activityType}</type>
-    <trkseg>
-${trkpts}
-    </trkseg>
+${trksegs}
   </trk>
 </gpx>`;
 }

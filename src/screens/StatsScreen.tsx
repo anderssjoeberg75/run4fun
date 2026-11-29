@@ -30,15 +30,15 @@ export function StatsScreen({ workouts }: StatsScreenProps) {
 
       <View style={styles.grid}>
         <MetricCard
-          label="Snittempo"
+          label="Snittempo löpning"
           value={`${formatPace(stats.avgPaceSecondsPerKm)} /km`}
         />
         <MetricCard
-          label="Längsta pass"
+          label="Längsta löppass"
           value={`${stats.longestRunKm.toFixed(2)} km`}
         />
         <MetricCard
-          label="Snabbaste tempo"
+          label="Snabbaste löptempo"
           value={`${formatPace(stats.fastestPaceSecondsPerKm)} /km`}
         />
         <MetricCard

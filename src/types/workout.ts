@@ -7,6 +7,8 @@ export interface GeoPoint {
   accuracy?: number | null;
   speed?: number | null; // m/s
   timestamp: number; // Unix ms
+  /** First point after a pause/GPS gap: no distance or time is counted from the previous point. */
+  segmentStart?: boolean;
 }
 
 export interface KilometerSplit {
@@ -32,6 +34,7 @@ export interface Workout {
   notes?: string;
   syncedAt?: string | null;
   stravaActivityId?: number | string | null;
+  stravaUploadId?: number | string | null;
   stravaSyncedAt?: string | null;
 }
 
@@ -57,6 +60,8 @@ export interface StravaConfig {
   refreshToken?: string;
   clientId?: string;
   clientSecret?: string;
+  /** Access token expiry as Unix seconds (from Strava OAuth). */
+  expiresAt?: number;
   athleteName?: string;
   athleteId?: number;
   autoSync: boolean;

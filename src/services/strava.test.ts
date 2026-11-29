@@ -4,6 +4,9 @@ import {
   mapActivityTypeToStrava,
   buildStravaDescription,
   uploadWorkoutToStrava,
+  appendGpxFile,
+  getStravaAuthorizeUrl,
+  isStravaTokenExpired,
 } from './strava';
 import { Workout } from '../types/workout';
 
@@ -74,4 +77,26 @@ describe('strava service', () => {
     });
     assert.equal(resNoToken.success, false);
   });
+
+  it('detects expired tokens with a safety margin', () => {
+    const base = { enabled: true, accessToken: 't', autoSync: true };
+    const now = 1_700_000_000_000;
+    assert.equal(isStravaTokenExpired({ ...base }, now), false); // unknown expiry
+    assert.equal(isStravaTokenExpired({ ...base, expiresAt: now / 1000 + 30 }, now), true);
+    assert.equal(isStravaTokenExpired({ ...base, expiresAt: now / 1000 + 3600 }, now), false);
+  });
+
+  it('requires a real client id for the OAuth URL', () => {
+    assert.throws(() => getStravaAuthorizeUrl('  ', 'run4fun://'));
+    assert.ok(getStravaAuthorizeUrl('42', 'run4fun://').includes('client_id=42'));
+  });
+
+  it('attaches the GPX as a named file part', () => {
+    const form = new FormData();
+    appendGpxFile(form, '<gpx/>', 'w1.gpx');
+    const file = form.get('file');
+    assert.ok(file instanceof File);
+    assert.equal(file.name, 'w1.gpx');
+  });
 });
+

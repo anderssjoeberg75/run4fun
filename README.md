@@ -9,9 +9,9 @@ En Runkeeper-inspirerad träningsapp byggd med **React Native + Expo + TypeScrip
 - **Statistik & grafer (`Statistik`)**: Total distans, tid, kalorier, personbästa, 7-dagars stapeldiagram och fördelning per aktivitet.
 - **Integrationer (`API / Hooks`)**:
   - **REST API-synk**: Skickar automatiskt `POST <baseUrl>/workouts` med valfri `Authorization: Bearer <nyckel>`.
-  - **Webhooks**: Konfigurera valfritt antal mottagare för `workout.completed` och `workout.deleted`, med `X-Run4fun-Event`, `X-Run4fun-Delivery` och valfri `X-Run4fun-Secret`.
+  - **Webhooks**: Konfigurera valfritt antal mottagare för `workout.completed` och `workout.deleted`, med `X-Run4fun-Event`, `X-Run4fun-Delivery` och, om en hemlighet är angiven, `X-Run4fun-Signature` (HMAC-SHA256).
   - **Test-ping & Leveranslogg**: Verifiera kopplingen direkt i appen och se statuskoder/felmeddelanden.
-- **Lokal lagring**: Sparas lokalt via `AsyncStorage` bakom ett rent `WorkoutRepository`-gränssnitt (`src/storage/workoutRepository.ts`) som enkelt kan bytas mot en egen databas senare.
+- **Lokal lagring**: Pass sparas lokalt via `AsyncStorage`, medan API-nycklar, Strava-tokens och webhook-hemligheter lagras i telefonens säkra nyckelförråd (`expo-secure-store`). Allt ligger bakom ett rent `WorkoutRepository`-gränssnitt (`src/storage/workoutRepository.ts`) som enkelt kan bytas mot en egen databas senare.
 
 ## Kom igång
 
@@ -24,6 +24,18 @@ npm run android
 npm run ios
 npm run web
 ```
+
+### Android-build: Google Maps API-nyckel
+
+Kartan på Android (`react-native-maps`) kräver en Google Maps API-nyckel. Den checkas inte in utan läses från miljövariabeln `GOOGLE_MAPS_API_KEY` i `app.config.js`, t.ex. som EAS-secret:
+
+```bash
+eas env:create --name GOOGLE_MAPS_API_KEY --value <din-nyckel> --visibility secret
+```
+
+### Bakgrundsspårning
+
+Under ett pass används bakgrunds-GPS (Android foreground service / iOS background location) så att spårningen fortsätter när skärmen är släckt. Appen ber om platsbehörigheten "Tillåt alltid" första gången du startar ett pass. Nekar du fungerar spårningen bara när appen ligger i förgrunden.
 
 ## Webhook-kontrakt (`workout.completed`)
 
@@ -59,4 +71,15 @@ När ett pass avslutas skickas följande JSON-paket (POST) till dina aktiva webh
     "notes": null
   }
 }
+```
+
+### Verifiera webhook-signaturen
+
+Om en hemlighet är angiven för webhooken skickas den **aldrig** i klartext. I stället skickas
+`X-Run4fun-Signature: sha256=<hex>`, en HMAC-SHA256 av den råa request-bodyn med hemligheten som nyckel:
+
+```js
+const crypto = require('crypto');
+const expected = 'sha256=' + crypto.createHmac('sha256', SECRET).update(rawBody).digest('hex');
+const valid = crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(req.headers['x-run4fun-signature']));
 ```

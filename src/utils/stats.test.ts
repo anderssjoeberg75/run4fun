@@ -56,7 +56,10 @@ describe('stats utils', () => {
     assert.equal(stats.totalDistanceKm, 25);
     assert.equal(stats.totalDurationSeconds, 5400);
     assert.equal(stats.totalCalories, 950);
-    assert.equal(stats.longestRunKm, 20);
+    // Pace/longest metrics ignore cycling so a ride never becomes the "fastest run"
+    assert.equal(stats.longestRunKm, 5);
+    assert.equal(stats.fastestPaceSecondsPerKm, 360);
+    assert.equal(stats.avgPaceSecondsPerKm, 360);
     assert.equal(stats.byActivity.run.count, 1);
     assert.equal(stats.byActivity.run.distanceKm, 5);
     assert.equal(stats.byActivity.cycle.count, 1);
