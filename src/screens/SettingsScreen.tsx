@@ -146,7 +146,7 @@ export function SettingsScreen({ workouts, onWorkoutsImported, heartRate }: Sett
       <RoburformaLoginCard />
 
       <View style={styles.card}>
-        <Text style={styles.sectionTitle}>Enheter</Text>
+        <Text style={styles.sectionTitle}>Visning</Text>
         <Segmented<DistanceUnit>
           label="Enheter"
           value={settings.units}
