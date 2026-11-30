@@ -4,9 +4,18 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppSettings, Workout } from '../types/workout';
 import { loadRoburformaAccount } from '../storage/workoutRepository';
 import { deleteWorkout, putSettings, putWorkout, run4funApiAvailable } from '../services/run4funApi';
-import { diffWorkouts, enqueue, flushQueue, SyncJob, workoutSignature } from '../utils/syncQueue';
+import {
+  diffWorkouts,
+  enqueue,
+  flushQueue,
+  isStaleDelete,
+  queueForNewAccount,
+  SyncJob,
+  workoutSignature,
+} from '../utils/syncQueue';
 
 const KEYS = {
+  account: 'run4fun.sync.account',
   queue: 'run4fun.sync.queue',
   synced: 'run4fun.sync.workouts',
   settings: 'run4fun.sync.settings',
@@ -35,7 +44,11 @@ async function readJson<T>(key: string, fallback: T): Promise<T> {
  * Mirrors the phone's workouts and settings to the Run4fun API. Everything stays local first:
  * changes are queued, sent when there is a RoburformaAI key and network, and retried later.
  */
-export function useRun4funSync(workouts: Workout[], settings: AppSettings): Run4funSyncState {
+export function useRun4funSync(
+  workouts: Workout[],
+  settings: AppSettings,
+  workoutsLoaded: boolean
+): Run4funSyncState {
   const [state, setState] = useState<Run4funSyncState>({ pending: 0, lastSyncedAt: null });
   // True once the stored queue has been read, so nothing is queued twice on startup.
   const [ready, setReady] = useState(false);
@@ -68,7 +81,18 @@ export function useRun4funSync(workouts: Workout[], settings: AppSettings): Run4
       const account = await loadRoburformaAccount();
       if (!account) return; // signed out: keep everything queued
       const key = account.apiKey;
+      // The queue and the synced map belong to one RoburformaAI account. Signed in as someone
+      // else: start over for that account and never send the old account's deletes there.
+      const syncedFor = await AsyncStorage.getItem(KEYS.account).catch(() => null);
+      if (syncedFor !== account.email) {
+        synced.current = {};
+        settingsSig.current = null;
+        queue.current = queueForNewAccount(workoutsRef.current);
+        await AsyncStorage.setItem(KEYS.account, account.email).catch(() => undefined);
+        await persist();
+      }
       queue.current = await flushQueue(queue.current, async (job) => {
+        if (isStaleDelete(job, workoutsRef.current)) return 'ok';
         if (job.kind === 'settings') {
           const current = settingsRef.current;
           const result = await putSettings(key, current);
@@ -132,9 +156,11 @@ export function useRun4funSync(workouts: Workout[], settings: AppSettings): Run4
 
   // Queue whatever differs from the server, then send soon.
   useEffect(() => {
-    if (!run4funApiAvailable || !ready) return;
+    if (!run4funApiAvailable || !ready || !workoutsLoaded) return;
     let next = queue.current;
-    for (const job of diffWorkouts(synced.current, workouts)) next = enqueue(next, job);
+    for (const job of diffWorkouts(synced.current, workouts, { loaded: workoutsLoaded })) {
+      next = enqueue(next, job);
+    }
     if (JSON.stringify(settings) !== settingsSig.current) next = enqueue(next, { kind: 'settings' });
     if (next !== queue.current) {
       queue.current = next;
@@ -142,7 +168,7 @@ export function useRun4funSync(workouts: Workout[], settings: AppSettings): Run4
       setState((s) => ({ ...s, pending: next.length }));
     }
     scheduleFlush();
-  }, [ready, workouts, settings, persist, scheduleFlush]);
+  }, [ready, workoutsLoaded, workouts, settings, persist, scheduleFlush]);
 
   // Retry every few minutes and whenever the app comes back to the foreground.
   useEffect(() => {

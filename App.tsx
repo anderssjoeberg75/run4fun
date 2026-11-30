@@ -73,6 +73,8 @@ function AppContent() {
   const { settings } = useSettings();
   const [activeTab, setActiveTab] = useState<TabKey>('track');
   const [workouts, setWorkouts] = useState<Workout[]>([]);
+  // False until stored workouts are read; the server sync must not see the empty start list.
+  const [workoutsLoaded, setWorkoutsLoaded] = useState(false);
   const [selectedWorkout, setSelectedWorkout] = useState<Workout | null>(null);
   // Owned by App (not TrackScreen) so an active workout survives switching tabs.
   const tracker = useLocationTracker({ autoPause: settings.autoPause, weightKg: settings.weightKg });
@@ -116,7 +118,7 @@ function AppContent() {
   );
   const glasses = useEngoGlasses(settings.glassesDevice, glassesMetrics);
   // Copies workouts and settings to the Run4fun API; the phone stays the source of truth.
-  const sync = useRun4funSync(workouts, settings);
+  const sync = useRun4funSync(workouts, settings, workoutsLoaded);
 
   const reloadWorkouts = useCallback(async () => {
     const loaded = await localWorkoutRepository.getAll();
@@ -126,7 +128,9 @@ function AppContent() {
   useEffect(() => {
     let cancelled = false;
     localWorkoutRepository.getAll().then((loaded) => {
-      if (!cancelled) setWorkouts(loaded);
+      if (cancelled) return;
+      setWorkouts(loaded);
+      setWorkoutsLoaded(true);
     });
     return () => {
       cancelled = true;

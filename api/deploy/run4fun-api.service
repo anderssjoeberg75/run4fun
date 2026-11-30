@@ -1,0 +1,40 @@
+[Unit]
+Description=Run4fun API (run4fun.roburformaai.app)
+After=network.target healthchat.service
+
+[Service]
+Type=simple
+User=run4fun
+WorkingDirectory=/opt/run4fun-api
+Environment="PATH=/opt/run4fun-api/venv/bin"
+# RUN4FUN_DB_* (database credentials); mode 600, owner run4fun.
+EnvironmentFile=/etc/run4fun/api.env
+ExecStart=/opt/run4fun-api/venv/bin/uvicorn run4fun_api.main:app --host 127.0.0.1 --port 8002 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=always
+RestartSec=5
+LimitCORE=0
+MemorySwapMax=0
+MemoryDenyWriteExecute=true
+LockPersonality=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

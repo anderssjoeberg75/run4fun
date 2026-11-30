@@ -1,6 +1,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { diffWorkouts, enqueue, flushQueue, SyncJob, workoutSignature } from './syncQueue';
+import {
+  diffWorkouts,
+  enqueue,
+  flushQueue,
+  isStaleDelete,
+  queueForNewAccount,
+  SyncJob,
+  workoutSignature,
+} from './syncQueue';
 import { Workout } from '../types/workout';
 
 const w = (id: string, extra: Partial<Workout> = {}): Workout => ({
@@ -83,6 +91,24 @@ describe('flushQueue', () => {
   });
 });
 
+describe('isStaleDelete', () => {
+  it('is true for a delete whose workout is still on the phone', () => {
+    assert.equal(isStaleDelete({ kind: 'deleteWorkout', id: 'a' }, [w('a')]), true);
+    assert.equal(isStaleDelete({ kind: 'deleteWorkout', id: 'a' }, [w('b')]), false);
+    assert.equal(isStaleDelete({ kind: 'workout', id: 'a' }, [w('a')]), false);
+  });
+});
+
+describe('queueForNewAccount', () => {
+  it('uploads everything and the settings, and deletes nothing, for a different account', () => {
+    assert.deepEqual(queueForNewAccount([w('a'), w('demo-run-1'), w('b')]), [
+      { kind: 'workout', id: 'a' },
+      { kind: 'workout', id: 'b' },
+      { kind: 'settings' },
+    ]);
+  });
+});
+
 describe('diffWorkouts', () => {
   it('uploads every local workout the first time, except demo workouts', () => {
     const jobs = diffWorkouts({}, [w('a'), w('demo-run-1'), w('b')]);
@@ -99,6 +125,11 @@ describe('diffWorkouts', () => {
       { kind: 'workout', id: 'b' },
       { kind: 'deleteWorkout', id: 'c' },
     ]);
+  });
+
+  it('never deletes anything while the local list has not loaded yet', () => {
+    const synced = { a: workoutSignature(w('a')), b: workoutSignature(w('b')) };
+    assert.deepEqual(diffWorkouts(synced, [], { loaded: false }), []);
   });
 
   it('notices edits to notes, activity and RoburformaAI logging', () => {

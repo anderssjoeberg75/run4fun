@@ -54,8 +54,26 @@ export function workoutSignature(w: Workout): string {
 /** Demo workouts from "Exempelpass" stay on the phone. */
 const isDemo = (id: string) => id.startsWith('demo-');
 
-/** Jobs that bring the server up to date with the phone, given what was last synced. */
-export function diffWorkouts(synced: Record<string, string>, workouts: Workout[]): SyncJob[] {
+/** A queued delete is stale if the workout is back on the phone (e.g. it had not loaded yet). */
+export function isStaleDelete(job: SyncJob, workouts: Workout[]): boolean {
+  return job.kind === 'deleteWorkout' && workouts.some((w) => w.id === job.id);
+}
+
+/** A different RoburformaAI account: upload everything to it and never delete there. */
+export function queueForNewAccount(workouts: Workout[]): SyncJob[] {
+  return [...diffWorkouts({}, workouts), { kind: 'settings' }];
+}
+
+/**
+ * Jobs that bring the server up to date with the phone, given what was last synced. Until the
+ * local list has loaded nothing is queued, so an empty list on startup never deletes anything.
+ */
+export function diffWorkouts(
+  synced: Record<string, string>,
+  workouts: Workout[],
+  { loaded }: { loaded: boolean } = { loaded: true }
+): SyncJob[] {
+  if (!loaded) return [];
   const jobs: SyncJob[] = [];
   const present = new Set<string>();
   for (const w of workouts) {
