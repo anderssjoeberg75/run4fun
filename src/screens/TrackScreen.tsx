@@ -138,7 +138,7 @@ export function TrackScreen({
           followUser={tracker.status === 'tracking'}
           strokeColor={activeMeta.color}
           // Shorter with a chest strap so the extra pulse row still fits without scrolling.
-          height={heartRateDevice ? 160 : 190}
+          height={heartRateDevice ? 220 : 250}
         />
 
         {/* Big Runkeeper-style HUD */}
