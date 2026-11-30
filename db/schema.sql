@@ -5,11 +5,12 @@
 
 SET NAMES utf8mb4;
 
+-- A Run4fun user is a RoburformaAI account: the API identifies callers by their RoburformaAI key.
 CREATE TABLE IF NOT EXISTS users (
-  id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-  email       VARCHAR(255)    NOT NULL,
-  created_at  TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE KEY uq_users_email (email)
+  id                  BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  roburforma_user_id  VARCHAR(64)     NOT NULL,
+  created_at          TIMESTAMP       NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_users_roburforma (roburforma_user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- AppSettings: one row per user.
