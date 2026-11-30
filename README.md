@@ -6,11 +6,11 @@ En Runkeeper-inspirerad träningsapp byggd med **React Native + Expo + TypeScrip
 
 | Spåra | Historik | Passdetaljer |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/spara.png" width="240" alt="Spåra: karta, tid, distans och tempo"> | <img src="docs/screenshots/historik.png" width="240" alt="Historik med sparade pass och mini-ruttkartor"> | <img src="docs/screenshots/passdetaljer.png" width="240" alt="Passdetaljer med karta, statistik och kilometertider"> |
+| <img src="docs/screenshots/spara.png" width="240" alt="Spåra under ett pass: karta med rutt, tid, distans, tempo och knapparna Pausa och Avsluta"> | <img src="docs/screenshots/historik.png" width="240" alt="Historik med sparade pass och mini-ruttkartor"> | <img src="docs/screenshots/passdetaljer.png" width="240" alt="Passdetaljer med karta, statistik och kilometertider"> |
 | **Statistik** | **Profil** | **Inställningar** |
-| <img src="docs/screenshots/statistik.png" width="240" alt="Statistik med veckomål och 7-dagarsdiagram"> | <img src="docs/screenshots/profil.png" width="240" alt="Profil med vikt, ålder, maxpuls, vilopuls och pulszoner"> | <img src="docs/screenshots/installningar.png" width="240" alt="Inställningar med RoburformaAI-inloggning och val under passet"> |
+| <img src="docs/screenshots/statistik.png" width="240" alt="Statistik med veckomål och 7-dagarsdiagram"> | <img src="docs/screenshots/profil.png" width="240" alt="Profil med vikt, ålder, maxpuls, vilopuls och pulszoner"> | <img src="docs/screenshots/installningar.png" width="240" alt="Inställningar med val under passet, pulsband, Engo-glasögon, tema och backup"> |
 
-<sub>Tagna från webbversionen i mobilstorlek med exempelpass, före de senaste ändringarna i Spåra-vyn. Livepuls, snittpuls, stegfrekvens och Engo-glasögon finns bara i mobilappen, och kartbakgrunden saknas här.</sub>
+<sub>Tagna från webbversionen i mobilstorlek (390×844) med exempelpass och GPS-simulatorn. Livepuls, snittpuls, stegfrekvens, pulsband och Engo-glasögon finns bara i mobilappen, så de syns inte här.</sub>
 
 ## Funktioner i grunden
 
