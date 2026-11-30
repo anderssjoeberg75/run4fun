@@ -16,6 +16,14 @@ def test_missing_or_bad_key_is_401(client):
     assert client.get("/v1/settings", headers=bearer("hck_bad")).status_code == 401
 
 
+def test_read_only_key_can_read_but_not_write(client):
+    assert client.get("/v1/settings", headers=bearer("hck_ro")).status_code == 200
+    assert client.get("/v1/workouts", headers=bearer("hck_ro")).status_code == 200
+    assert client.put("/v1/settings", json={}, headers=bearer("hck_ro")).status_code == 403
+    assert client.put("/v1/workouts/w-1", json={}, headers=bearer("hck_ro")).status_code == 403
+    assert client.delete("/v1/workouts/w-1", headers=bearer("hck_ro")).status_code == 403
+
+
 def test_roburforma_down_is_503(client):
     assert client.get("/v1/settings", headers=bearer("hck_down")).status_code == 503
 
@@ -42,11 +50,12 @@ def test_verify_key_asks_roburforma_and_caches_for_five_minutes(monkeypatch):
     monkeypatch.setattr(auth, "_now", lambda: now[0])
     auth.clear_cache()
 
-    assert auth.verify_key("hck_ok") == "42"
-    assert auth.verify_key("hck_ok") == "42"
+    expected = auth.Identity("42", frozenset({"read"}))
+    assert auth.verify_key("hck_ok") == expected
+    assert auth.verify_key("hck_ok") == expected
     assert len(calls) == 1
     now[0] += 301
-    assert auth.verify_key("hck_ok") == "42"
+    assert auth.verify_key("hck_ok") == expected
     assert len(calls) == 2
     assert auth.verify_key("hck_nope") is None
 

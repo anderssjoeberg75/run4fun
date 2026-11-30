@@ -28,7 +28,11 @@ from fastapi.testclient import TestClient  # noqa: E402
 from run4fun_api import auth, db  # noqa: E402
 from run4fun_api.main import app  # noqa: E402
 
-FAKE_KEYS = {"hck_a": "u-a", "hck_b": "u-b"}
+FAKE_KEYS = {
+    "hck_a": auth.Identity("u-a", frozenset({"read", "write"})),
+    "hck_b": auth.Identity("u-b", frozenset({"read", "write"})),
+    "hck_ro": auth.Identity("u-ro", frozenset({"read"})),
+}
 
 
 def fake_verifier(key: str):

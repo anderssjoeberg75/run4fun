@@ -7,13 +7,15 @@ import pymysql
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from .auth import current_user
+from .auth import current_user, writing_user
 from .db import connect, get_conn
 from .models import AppSettingsModel
+from .workouts import router as workouts_router
 
 logger = logging.getLogger("run4fun_api")
 
 app = FastAPI(title="Run4fun API", version="0.1.0", docs_url=None, redoc_url=None)
+app.include_router(workouts_router)
 
 
 @app.exception_handler(pymysql.err.OperationalError)
@@ -75,7 +77,7 @@ def get_settings(user_id: int = Depends(current_user), conn=Depends(get_conn)):
 
 @app.put("/v1/settings", response_model=AppSettingsModel, response_model_by_alias=True)
 def put_settings(
-    body: AppSettingsModel, user_id: int = Depends(current_user), conn=Depends(get_conn)
+    body: AppSettingsModel, user_id: int = Depends(writing_user), conn=Depends(get_conn)
 ):
     data = body.model_dump()
     values = [
