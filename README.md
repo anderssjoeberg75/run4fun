@@ -14,8 +14,8 @@ En Runkeeper-inspirerad träningsapp byggd med **React Native + Expo + TypeScrip
 
 ## Funktioner i grunden
 
-- **Live GPS-spårning (`Spåra`)**: Karta med rutt i realtid, tid, distans, aktuellt tempo, snittempo och aktivitetstyp (Löpning, Trail, Promenad, Cykling). Hela vyn ryms på skärmen utan att scrolla, och knapparna för start, paus och spara ligger alltid synliga ovanför flikraden. Med pulsband visas aktuell puls och snittpuls direkt under tiden. Webbversionen använder en inbyggd GPS-simulator.
-- **Träningshistorik (`Historik`)**: Lista med mini-ruttkartor, filtrering per aktivitet, detaljvy med full karta, kilometertider (splits), redigering av titel/aktivitet/anteckningar, GPX-export och exempelpass.
+- **Live GPS-spårning (`Spåra`)**: Karta med rutt i realtid, tid, distans, aktuellt tempo och snittempo. Appen är byggd för löpning – alla pass sparas som löpning. Hela vyn ryms på skärmen utan att scrolla, och knapparna för start, paus och spara ligger alltid synliga ovanför flikraden. Med pulsband visas aktuell puls och snittpuls direkt under tiden. Webbversionen använder en inbyggd GPS-simulator.
+- **Träningshistorik (`Historik`)**: Lista med mini-ruttkartor, detaljvy med full karta, kilometertider (splits), redigering av titel och anteckningar, GPX-export och exempelpass.
 - **Statistik & grafer (`Statistik`)**: Total distans, tid, kalorier, veckomål, personbästa på 1 km/5 km/10 km/halvmara, 7-dagars stapeldiagram och fördelning per aktivitet.
 - **Pulsband (Bluetooth)**: Para ett pulsband under `Inställningar → Pulsband` – alla band som följer Bluetooth-standarden för puls fungerar (Polar, Garmin, Wahoo m.fl.). Pulsen och snittpulsen visas live under passet, bandet återansluts automatiskt om kontakten tappas, och varje pass sparar snitt- och maxpuls.
 - **Engo-glasögon (Bluetooth)**: Para Engo-glasögon (ActiveLook) under `Inställningar → Engo-glasögon`. Under passet visas tid, distans, tempo och snittempo i glasögonen – och puls och snittpuls om ett pulsband är parat – uppdaterat varje sekund. Se [Engo-glasögon](#engo-glasögon) nedan.
@@ -23,7 +23,7 @@ En Runkeeper-inspirerad träningsapp byggd med **React Native + Expo + TypeScrip
 - **Under passet**: Röstcoach (tid, distans och tempo per km/mile), auto-paus vid stillastående, skärmen hålls tänd och haptisk feedback. Allt går att slå av och på under `Inställningar`.
 - **Profil (`Profil`)**: Vikt, ålder, veckomål, maxpuls och vilopuls samt dina fem pulszoner. Är du inloggad på RoburformaAI hämtas maxpuls, vilopuls och pulszoner därifrån (`GET /api/v1/external/heart-rate-zones`) – samma zoner som träningsplanen använder – och sparas för användning utan nät. Annars räknas zonerna enligt Karvonen från värdena du anger (maxpuls uppskattas från ålder om den saknas).
 - **Inställningar**: Inloggning till RoburformaAI, pulsband, Engo-glasögon, km eller miles, ljust/mörkt/systemtema samt export och återställning av alla pass som JSON-backup.
-- **Lokal lagring**: Pass sparas lokalt via `AsyncStorage`, medan RoburformaAI-nyckeln lagras i telefonens säkra nyckelförråd (`expo-secure-store`). Allt ligger bakom ett rent `WorkoutRepository`-gränssnitt (`src/storage/workoutRepository.ts`) som enkelt kan bytas mot en egen databas senare.
+- **Lagring**: Pass sparas först i telefonen via `AsyncStorage` (`src/storage/workoutRepository.ts`), och RoburformaAI-nyckeln i telefonens säkra nyckelförråd (`expo-secure-store`). När du är inloggad på RoburformaAI kopieras pass och inställningar dessutom till Run4funs egen databas via [Run4fun-API:et](#run4fun-api).
 
 ## Kom igång
 
@@ -144,11 +144,51 @@ under `Inställningar → RoburformaAI`. Mer behövs inte.
 
 ### Datalagring
 
-- **I telefonen (i dag)**: Pass, inställningar och profil sparas lokalt i appen. RoburformaAI-nyckeln ligger i telefonens säkra nyckelförråd.
-- **Run4funs databas**: När Run4fun får en egen databas (via `WorkoutRepository`-gränssnittet) kommer den troligen att placeras i **Frankrike** (inom EU), så att dina pass och din profil lagras inom EU enligt GDPR.
+- **I telefonen**: Pass, inställningar och profil sparas alltid lokalt i appen först, så allt fungerar utan nät. RoburformaAI-nyckeln ligger i telefonens säkra nyckelförråd.
+- **Run4funs databas**: En kopia av pass och inställningar sparas i MariaDB-databasen `run4fun` på `db.andrix.se` via [Run4fun-API:et](#run4fun-api). RoburformaAI-nyckeln sparas aldrig där.
 
 > Webbversionen (`npm run web`) kan inte nå RoburformaAI eftersom servern inte tillåter anrop från
 > andra webbadresser (CORS). Använd appen på telefonen.
+
+## Run4fun-API
+
+Ett eget litet API (`api/`, FastAPI i Python) sparar pass och inställningar i databasen `run4fun`.
+Det körs på samma server som RoburformaAI men som en helt separat tjänst.
+
+| Del | Var |
+| --- | --- |
+| Adress | `https://run4fun.roburformaai.app` (`expo.extra.run4funApiUrl` i `app.json`) |
+| Tjänst | systemd `run4fun-api` på app01, `127.0.0.1:8002`, bakom nginx (`api/deploy/`) |
+| Databas | MariaDB `run4fun` på `db.andrix.se` (ext-db), schema i `db/schema.sql` |
+| Hemligheter | `/etc/run4fun/api.env` på servern och `.env` lokalt – aldrig i git |
+
+**Inloggning:** appen skickar sin RoburformaAI-nyckel (`Authorization: Bearer hck_…`). API:et frågar
+RoburformaAI (`GET /api/v1/external/status`) vem nyckeln tillhör och sparar passen under det kontot.
+Nyckeln behöver `write` för att spara och radera; `read` räcker för att läsa.
+
+| Metod | Väg | Vad |
+| --- | --- | --- |
+| GET | `/health` | Lever tjänsten och når databasen |
+| GET / PUT | `/v1/settings` | Hämta / spara inställningar |
+| GET | `/v1/workouts` | Lista pass (utan rutt), nyast först |
+| GET / PUT / DELETE | `/v1/workouts/{id}` | Hämta / spara / radera ett pass med rutt och kilometertider |
+
+**Synk i appen** (`src/hooks/useRun4funSync.ts`): varje sparat, redigerat eller raderat pass och varje
+ändring av inställningarna läggs i en kö i telefonen och skickas när du är inloggad på RoburformaAI och
+har nät; annars försöker appen igen senare. Första gången laddas alla pass upp. Exempelpass skickas inte,
+och byter du RoburformaAI-konto börjar synken om för det kontot. Status syns under
+`Inställningar → Backup`.
+
+**Utveckla och testa:**
+
+```bash
+cd api
+python -m venv .venv && .venv/Scripts/pip install -r requirements-dev.txt   # macOS/Linux: .venv/bin/pip
+.venv/Scripts/python -m pytest                                               # kör mot run4fun_test
+```
+
+Testerna läser `RUN4FUN_DB_*` från `.env` i repots rot och använder databasen `run4fun_test`.
+Driftsättning och uppdatering beskrivs i [`api/deploy/README.md`](api/deploy/README.md).
 
 ## På gång: aktiv coach under passet
 
