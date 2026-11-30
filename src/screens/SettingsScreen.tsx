@@ -18,6 +18,8 @@ import { HeartRateCard } from '../components/HeartRateCard';
 import { HeartRateState } from '../hooks/useHeartRateMonitor';
 import { GlassesCard } from '../components/GlassesCard';
 import { GlassesState } from '../hooks/useEngoGlasses';
+import { Run4funSyncState } from '../hooks/useRun4funSync';
+import { run4funApiAvailable } from '../services/run4funApi';
 import { RoburformaLoginCard } from '../components/RoburformaLoginCard';
 
 interface SettingsScreenProps {
@@ -25,6 +27,7 @@ interface SettingsScreenProps {
   onWorkoutsImported: () => Promise<void>;
   heartRate: HeartRateState;
   glasses: GlassesState;
+  sync: Run4funSyncState;
 }
 
 function Segmented<T extends string>({
@@ -101,6 +104,7 @@ export function SettingsScreen({
   onWorkoutsImported,
   heartRate,
   glasses,
+  sync,
 }: SettingsScreenProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -218,6 +222,15 @@ export function SettingsScreen({
           Exportera alla pass som en JSON-fil, eller återställ från en tidigare backup. Inloggningen
           till RoburformaAI ingår aldrig.
         </Text>
+        {run4funApiAvailable && (
+          <Text style={styles.helper} accessibilityLiveRegion="polite">
+            {sync.pending > 0
+              ? `Run4fun-servern: ${sync.pending} ändring${sync.pending === 1 ? '' : 'ar'} väntar – sparas när du är inloggad på RoburformaAI och har nät.`
+              : sync.lastSyncedAt
+                ? `Run4fun-servern: allt sparat ${new Date(sync.lastSyncedAt).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' })}.`
+                : 'Run4fun-servern: passen sparas där när du är inloggad på RoburformaAI.'}
+          </Text>
+        )}
         <View style={styles.buttonRow}>
           <Pressable
             style={styles.button}

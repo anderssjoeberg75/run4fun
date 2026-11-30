@@ -34,6 +34,9 @@
       ],
       "predictiveBackGestureEnabled": false
     },
+    "extra": {
+      "run4funApiUrl": "https://run4fun.andrix.se"
+    },
     "web": {
       "favicon": "./assets/favicon.png"
     },

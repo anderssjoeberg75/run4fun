@@ -1,4 +1,5 @@
 import { HeartRateProfile } from '../utils/heartRateZones';
+import { RoburformaBody } from '../utils/roburformaProfile';
 
 export type ActivityType = 'run' | 'walk' | 'cycle' | 'trail';
 
@@ -93,6 +94,8 @@ export interface AppSettings {
   restingHeartRate: number | null;
   /** Last heart rate zones fetched from RoburformaAI, kept for offline use. */
   roburformaHeartRate: HeartRateProfile | null;
+  /** Last weight/age fetched from RoburformaAI; a non-null value locks that field in Profile. */
+  roburformaBody: RoburformaBody | null;
   /** Paired Bluetooth heart rate strap, reconnected automatically. */
   heartRateDevice: HeartRateDevice | null;
   /** Paired Engo/ActiveLook glasses, reconnected automatically. */

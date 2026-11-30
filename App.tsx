@@ -8,6 +8,7 @@ import { Palette } from './src/theme';
 import { SettingsProvider, useSettings, useTheme } from './src/context/SettingsContext';
 import { loadRoburformaAccount, localWorkoutRepository } from './src/storage/workoutRepository';
 import { logWorkoutToRoburforma } from './src/services/roburforma';
+import { syncRoburformaProfile } from './src/services/roburformaProfileSync';
 import { estimateCalories } from './src/utils/geo';
 import { TrackScreen } from './src/screens/TrackScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
@@ -21,6 +22,7 @@ import { usePlannedSessionCoach } from './src/hooks/usePlannedSessionCoach';
 import { useHeartRateMonitor } from './src/hooks/useHeartRateMonitor';
 import { useCadence } from './src/hooks/useCadence';
 import { useEngoGlasses } from './src/hooks/useEngoGlasses';
+import { useRun4funSync } from './src/hooks/useRun4funSync';
 import { PlannedSession } from './src/services/roburforma';
 import { GlassesMetrics } from './src/utils/activelook';
 import { summarizeHeartRate } from './src/utils/heartRate';
@@ -69,9 +71,11 @@ export default function App() {
 function AppContent() {
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const { settings } = useSettings();
+  const { settings, updateSettings } = useSettings();
   const [activeTab, setActiveTab] = useState<TabKey>('track');
   const [workouts, setWorkouts] = useState<Workout[]>([]);
+  // False until stored workouts are read; the server sync must not see the empty start list.
+  const [workoutsLoaded, setWorkoutsLoaded] = useState(false);
   const [selectedWorkout, setSelectedWorkout] = useState<Workout | null>(null);
   // Owned by App (not TrackScreen) so an active workout survives switching tabs.
   const tracker = useLocationTracker({ autoPause: settings.autoPause, weightKg: settings.weightKg });
@@ -114,16 +118,27 @@ function AppContent() {
     ]
   );
   const glasses = useEngoGlasses(settings.glassesDevice, glassesMetrics);
+  // Copies workouts and settings to the Run4fun API; the phone stays the source of truth.
+  const sync = useRun4funSync(workouts, settings, workoutsLoaded);
 
   const reloadWorkouts = useCallback(async () => {
     const loaded = await localWorkoutRepository.getAll();
     setWorkouts(loaded);
   }, []);
 
+  // Weight, age, pulse and heart rate zones come from RoburformaAI when signed in.
+  useEffect(() => {
+    loadRoburformaAccount()
+      .then((acc) => (acc ? syncRoburformaProfile(acc, updateSettings) : undefined))
+      .catch(() => undefined);
+  }, [updateSettings]);
+
   useEffect(() => {
     let cancelled = false;
     localWorkoutRepository.getAll().then((loaded) => {
-      if (!cancelled) setWorkouts(loaded);
+      if (cancelled) return;
+      setWorkouts(loaded);
+      setWorkoutsLoaded(true);
     });
     return () => {
       cancelled = true;
@@ -216,6 +231,7 @@ function AppContent() {
               onWorkoutsImported={reloadWorkouts}
               heartRate={heartRate}
               glasses={glasses}
+              sync={sync}
             />
           )}
         </View>

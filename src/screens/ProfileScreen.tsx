@@ -6,7 +6,7 @@ import { Palette } from '../theme';
 import { useSettings, useTheme } from '../context/SettingsContext';
 import { NumberRow } from '../components/NumberRow';
 import { loadRoburformaAccount } from '../storage/workoutRepository';
-import { fetchHeartRateZones } from '../services/roburforma';
+import { syncRoburformaProfile } from '../services/roburformaProfileSync';
 import { effectiveHeartRateProfile } from '../utils/heartRateZones';
 import { METERS_PER_UNIT } from '../utils/units';
 
@@ -32,14 +32,13 @@ export function ProfileScreen() {
     async (acc: RoburformaAccount) => {
       setSyncing(true);
       setSyncError(null);
-      const res = await fetchHeartRateZones(acc);
+      const res = await syncRoburformaProfile(acc, updateSettings);
       setSyncing(false);
       if (!res.success) {
-        setSyncError(res.message);
+        setSyncError(res.message ?? 'Kunde inte hämta från RoburformaAI.');
         return;
       }
-      setRoburformaHasZones(res.data != null);
-      await updateSettings({ roburformaHeartRate: res.data ?? null });
+      setRoburformaHasZones(res.hasZones);
     },
     [updateSettings]
   );
@@ -62,6 +61,9 @@ export function ProfileScreen() {
 
   const signedIn = Boolean(account);
   const hr = effectiveHeartRateProfile(settings, signedIn);
+  // Weight and age RoburformaAI has are read from there and cannot be changed here.
+  const weightFromRoburforma = signedIn && settings.roburformaBody?.weightKg != null;
+  const ageFromRoburforma = signedIn && settings.roburformaBody?.age != null;
   const fromRoburforma = hr?.source === 'roburforma';
   const maxHelper = !hr
     ? undefined
@@ -85,20 +87,30 @@ export function ProfileScreen() {
         <Text style={styles.sectionTitle}>Om dig</Text>
         <NumberRow
           label="Vikt"
-          helper="Används för kaloriberäkning"
+          helper={
+            weightFromRoburforma
+              ? 'Hämtas från RoburformaAI – ändra den där'
+              : 'Används för kaloriberäkning'
+          }
           suffix="kg"
           value={settings.weightKg}
           min={30}
           max={250}
+          editable={!weightFromRoburforma}
           onCommit={(v) => updateSettings({ weightKg: v })}
         />
         <NumberRow
           label="Ålder"
-          helper="Uppskattar maxpuls om du inte anger den"
+          helper={
+            ageFromRoburforma
+              ? 'Hämtas från RoburformaAI – ändra den där'
+              : 'Uppskattar maxpuls om du inte anger den'
+          }
           suffix="år"
           value={settings.age}
           min={10}
           max={100}
+          editable={!ageFromRoburforma}
           onCommit={(v) => updateSettings({ age: Math.round(v) })}
           onClear={() => updateSettings({ age: null })}
         />
@@ -123,7 +135,7 @@ export function ProfileScreen() {
               disabled={syncing}
               style={styles.syncButton}
               accessibilityRole="button"
-              accessibilityLabel="Hämta pulszoner från RoburformaAI igen"
+              accessibilityLabel="Hämta vikt, ålder, puls och pulszoner från RoburformaAI igen"
             >
               {syncing ? (
                 <ActivityIndicator size="small" color={colors.accent} />
