@@ -15,7 +15,8 @@ export async function bluetoothProblem(): Promise<string | null> {
 
 export function scanHeartRateStraps(
   _onFound: (device: HeartRateDevice) => void,
-  onError: (message: string) => void
+  onError: (message: string) => void,
+  _onEnded?: () => void
 ): () => void {
   onError(UNSUPPORTED);
   return () => undefined;

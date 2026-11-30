@@ -305,6 +305,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   haptics: true,
   theme: 'system',
   heartRateDevice: null,
+  glassesDevice: null,
   age: null,
   maxHeartRate: null,
   restingHeartRate: null,

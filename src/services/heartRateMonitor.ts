@@ -1,6 +1,6 @@
-import { PermissionsAndroid, Platform } from 'react-native';
-import { BleManager, State, Subscription } from 'react-native-ble-plx';
+import { Subscription } from 'react-native-ble-plx';
 import { HeartRateDevice } from '../types/workout';
+import { getBleManager as getManager, startExclusiveScan } from './bleManager';
 import {
   base64ToBytes,
   HEART_RATE_MEASUREMENT_UUID,
@@ -14,62 +14,30 @@ import {
  */
 export const heartRateSupported = true;
 
+export { bluetoothProblem, requestBluetoothPermissions } from './bleManager';
+
 const CONNECT_TIMEOUT_MS = 10_000;
 
-let manager: BleManager | null = null;
-function getManager(): BleManager {
-  if (!manager) manager = new BleManager();
-  return manager;
-}
-
-/** Asks for the Bluetooth permissions needed to scan and connect. */
-export async function requestBluetoothPermissions(): Promise<boolean> {
-  if (Platform.OS !== 'android') return true;
-  if (Number(Platform.Version) >= 31) {
-    const result = await PermissionsAndroid.requestMultiple([
-      PermissionsAndroid.PERMISSIONS.BLUETOOTH_SCAN,
-      PermissionsAndroid.PERMISSIONS.BLUETOOTH_CONNECT,
-    ]);
-    return Object.values(result).every((r) => r === PermissionsAndroid.RESULTS.GRANTED);
-  }
-  const result = await PermissionsAndroid.request(
-    PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION
-  );
-  return result === PermissionsAndroid.RESULTS.GRANTED;
-}
-
-/** Null when Bluetooth is ready, otherwise a message for the user. */
-export async function bluetoothProblem(): Promise<string | null> {
-  const state = await getManager().state();
-  if (state === State.PoweredOn) return null;
-  if (state === State.PoweredOff) return 'Bluetooth är avstängt. Slå på det för att använda pulsbandet.';
-  if (state === State.Unauthorized) return 'Run4fun saknar behörighet att använda Bluetooth.';
-  if (state === State.Unsupported) return 'Den här enheten saknar stöd för Bluetooth LE.';
-  // Unknown/Resetting: the adapter is still starting; treat it as a transient problem.
-  return 'Bluetooth startar…';
-}
-
-/** Scans for nearby heart rate straps. Returns a function that stops the scan. */
+/**
+ * Scans for nearby heart rate straps. Returns a function that stops the scan;
+ * `onEnded` fires if another scan (e.g. for glasses) takes over.
+ */
 export function scanHeartRateStraps(
   onFound: (device: HeartRateDevice) => void,
-  onError: (message: string) => void
+  onError: (message: string) => void,
+  onEnded: () => void
 ): () => void {
-  const ble = getManager();
   const seen = new Set<string>();
-  ble
-    .startDeviceScan([HEART_RATE_SERVICE_UUID], null, (error, device) => {
-      if (error) {
-        onError(error.message);
-        return;
-      }
-      if (!device || seen.has(device.id)) return;
+  return startExclusiveScan(
+    [HEART_RATE_SERVICE_UUID],
+    (device) => {
+      if (seen.has(device.id)) return;
       seen.add(device.id);
       onFound({ id: device.id, name: device.name ?? device.localName ?? 'Pulsband' });
-    })
-    .catch((err: unknown) => onError(err instanceof Error ? err.message : String(err)));
-  return () => {
-    ble.stopDeviceScan().catch(() => undefined);
-  };
+    },
+    onError,
+    onEnded
+  );
 }
 
 /**

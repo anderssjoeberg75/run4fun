@@ -95,6 +95,8 @@ export interface AppSettings {
   roburformaHeartRate: HeartRateProfile | null;
   /** Paired Bluetooth heart rate strap, reconnected automatically. */
   heartRateDevice: HeartRateDevice | null;
+  /** Paired Engo/ActiveLook glasses, reconnected automatically. */
+  glassesDevice: HeartRateDevice | null;
 }
 
 export interface HeartRateDevice {
