@@ -4,7 +4,6 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   View,
 } from 'react-native';
@@ -15,6 +14,7 @@ import { useSettings, useTheme } from '../context/SettingsContext';
 import { TrackerState } from '../hooks/useLocationTracker';
 import { RouteMap } from '../components/RouteMap';
 import { formatDuration } from '../utils/geo';
+import { summarizeHeartRate } from '../utils/heartRate';
 import { formatDistance, formatPaceForUnit } from '../utils/units';
 import { PlannedSession } from '../services/roburforma';
 import { usePlannedSessions } from '../hooks/usePlannedSessions';
@@ -48,6 +48,11 @@ export function TrackScreen({
   const activeMeta = ACTIVITY_META[tracker.activityType];
   const showCadence =
     tracker.status !== 'idle' && tracker.activityType !== 'cycle' && cadence.available;
+  // Same calculation as the saved workout, so the live average matches what gets stored.
+  const avgHeartRate = useMemo(
+    () => (heartRateDevice ? summarizeHeartRate(tracker.route)?.avgHeartRate ?? null : null),
+    [heartRateDevice, tracker.route]
+  );
   const planned = usePlannedSessions();
   // Guards against a double tap building and saving the same workout twice.
   const finishingRef = useRef(false);
@@ -96,173 +101,175 @@ export function TrackScreen({
   };
 
   return (
-    <ScrollView contentContainerStyle={styles.container}>
-      <View style={styles.topRow}>
-        <View>
-          <Text style={styles.brand} accessibilityRole="header">
-            Run4fun
-          </Text>
-          <Text style={styles.subtitle} accessibilityLiveRegion="polite">
-            {tracker.status === 'tracking'
-              ? tracker.autoPaused
-                ? 'Auto-pausad – fortsätter när du rör dig'
-                : 'Spårar live…'
-              : tracker.status === 'paused'
-                ? 'Pausad'
-                : 'Redo för nästa pass'}
-          </Text>
+    <View style={styles.screen}>
+      <ScrollView contentContainerStyle={styles.container}>
+        <View style={styles.topRow}>
+          <View>
+            <Text style={styles.brand} accessibilityRole="header">
+              Run4fun
+            </Text>
+            <Text style={styles.subtitle} accessibilityLiveRegion="polite">
+              {tracker.status === 'tracking'
+                ? tracker.autoPaused
+                  ? 'Auto-pausad – fortsätter när du rör dig'
+                  : 'Spårar live…'
+                : tracker.status === 'paused'
+                  ? 'Pausad'
+                  : 'Redo för nästa pass'}
+            </Text>
+          </View>
         </View>
 
-        <View style={styles.simPill}>
-          <Text style={styles.simLabel}>GPS-sim</Text>
-          <Switch
-            value={tracker.simulationMode}
-            onValueChange={tracker.setSimulationMode}
-            accessibilityLabel="GPS-simulator"
-            disabled={tracker.status !== 'idle'}
-            trackColor={{ false: colors.border, true: colors.primaryDark }}
-            thumbColor={tracker.simulationMode ? colors.primary : colors.textMuted}
-          />
-        </View>
-      </View>
-
-      {tracker.status === 'idle' && (
-        <View style={styles.activityRow}>
-          {ACTIVITIES.map((type) => {
-            const meta = ACTIVITY_META[type];
-            const selected = tracker.activityType === type;
-            return (
-              <Pressable
-                key={type}
-                onPress={() => tracker.setActivityType(type)}
-                accessibilityRole="radio"
-                accessibilityState={{ selected }}
-                accessibilityLabel={meta.label}
-                style={[
-                  styles.activityChip,
-                  selected && {
-                    borderColor: meta.color,
-                    backgroundColor: `${meta.color}22`,
-                  },
-                ]}
-              >
-                <Text
+        {tracker.status === 'idle' && (
+          <View style={styles.activityRow}>
+            {ACTIVITIES.map((type) => {
+              const meta = ACTIVITY_META[type];
+              const selected = tracker.activityType === type;
+              return (
+                <Pressable
+                  key={type}
+                  onPress={() => tracker.setActivityType(type)}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected }}
+                  accessibilityLabel={meta.label}
                   style={[
-                    styles.activityChipText,
-                    selected && { color: meta.color, fontWeight: '700' },
+                    styles.activityChip,
+                    selected && {
+                      borderColor: meta.color,
+                      backgroundColor: `${meta.color}22`,
+                    },
                   ]}
                 >
-                  {meta.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      )}
+                  <Text
+                    style={[
+                      styles.activityChipText,
+                      selected && { color: meta.color, fontWeight: '700' },
+                    ]}
+                  >
+                    {meta.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
 
-      {tracker.status === 'idle' && (
-        <PlannedSessionsPanel
-          state={planned}
-          selectedId={plannedSession?.id ?? null}
-          onSelect={handleSelectPlanned}
+        {tracker.status === 'idle' && (
+          <PlannedSessionsPanel
+            state={planned}
+            selectedId={plannedSession?.id ?? null}
+            onSelect={handleSelectPlanned}
+          />
+        )}
+
+        {tracker.status !== 'idle' && plannedSession && (
+          <PlannedSessionGuide session={plannedSession} elapsedSeconds={tracker.elapsedSeconds} />
+        )}
+
+        {tracker.permissionError && (
+          <View style={styles.errorBanner}>
+            <Ionicons name="warning-outline" size={18} color={colors.warning} />
+            <Text style={styles.errorText}>{tracker.permissionError}</Text>
+          </View>
+        )}
+
+        <RouteMap
+          route={tracker.route}
+          currentLocation={tracker.currentLocation}
+          followUser={tracker.status === 'tracking'}
+          strokeColor={activeMeta.color}
+          // Shorter with a chest strap so the extra pulse row still fits without scrolling.
+          height={heartRateDevice ? 160 : 190}
         />
-      )}
 
-      {tracker.status !== 'idle' && plannedSession && (
-        <PlannedSessionGuide session={plannedSession} elapsedSeconds={tracker.elapsedSeconds} />
-      )}
+        {/* Big Runkeeper-style HUD */}
+        <View
+          style={styles.hudCard}
+          accessible
+          accessibilityLabel={`Tid ${formatDuration(tracker.elapsedSeconds)}, distans ${formatDistance(tracker.distanceMeters, units)} ${units}, tempo ${formatPaceForUnit(tracker.currentPaceSecondsPerKm, units)}, snittempo ${formatPaceForUnit(tracker.avgPaceSecondsPerKm, units)} per ${units}${
+            heartRateDevice
+              ? `, puls ${heartRate.bpm ?? 'saknas'}, snittpuls ${avgHeartRate ?? 'saknas'}`
+              : ''
+          }`}
+        >
+          <View style={styles.hudPrimary}>
+            <Text style={styles.hudLabel}>TID</Text>
+            <Text style={styles.hudBigValue}>
+              {formatDuration(tracker.elapsedSeconds)}
+            </Text>
+            {(heartRateDevice || showCadence) && (
+              <View style={styles.hudExtras}>
+                {heartRateDevice && (
+                  <View
+                    style={styles.hudPulse}
+                    accessible
+                    accessibilityLabel={
+                      heartRate.bpm !== null ? `Puls ${heartRate.bpm} slag per minut` : 'Ingen puls'
+                    }
+                  >
+                    <Ionicons
+                      name={heartRate.bpm !== null ? 'heart' : 'heart-dislike-outline'}
+                      size={20}
+                      color={heartRate.bpm !== null ? colors.danger : colors.textDim}
+                    />
+                    <Text style={styles.hudPulseValue}>{heartRate.bpm ?? '--'}</Text>
+                    <Text style={styles.hudLabel}>BPM</Text>
+                  </View>
+                )}
+                {heartRateDevice && (
+                  <View style={styles.hudPulse}>
+                    <Ionicons name="pulse" size={20} color={colors.danger} />
+                    <Text style={styles.hudPulseValue}>{avgHeartRate ?? '--'}</Text>
+                    <Text style={styles.hudLabel}>SNITT</Text>
+                  </View>
+                )}
+                {showCadence && (
+                  <View
+                    style={styles.hudPulse}
+                    accessible
+                    accessibilityLabel={
+                      cadence.spm !== null
+                        ? `Stegfrekvens ${cadence.spm} steg per minut`
+                        : 'Ingen stegfrekvens'
+                    }
+                  >
+                    <Ionicons name="footsteps" size={20} color={colors.teal} />
+                    <Text style={styles.hudPulseValue}>{cadence.spm ?? '--'}</Text>
+                    <Text style={styles.hudLabel}>SPM</Text>
+                  </View>
+                )}
+              </View>
+            )}
+          </View>
 
-      {tracker.permissionError && (
-        <View style={styles.errorBanner}>
-          <Ionicons name="warning-outline" size={18} color={colors.warning} />
-          <Text style={styles.errorText}>{tracker.permissionError}</Text>
-        </View>
-      )}
+          <View style={styles.hudDivider} />
 
-      <RouteMap
-        route={tracker.route}
-        currentLocation={tracker.currentLocation}
-        followUser={tracker.status === 'tracking'}
-        strokeColor={activeMeta.color}
-        height={250}
-      />
-
-      {/* Big Runkeeper-style HUD */}
-      <View
-        style={styles.hudCard}
-        accessible
-        accessibilityLabel={`Tid ${formatDuration(tracker.elapsedSeconds)}, distans ${formatDistance(tracker.distanceMeters, units)} ${units}, tempo ${formatPaceForUnit(tracker.currentPaceSecondsPerKm, units)}, snittempo ${formatPaceForUnit(tracker.avgPaceSecondsPerKm, units)} per ${units}`}
-      >
-        <View style={styles.hudPrimary}>
-          <Text style={styles.hudLabel}>TID</Text>
-          <Text style={styles.hudBigValue}>
-            {formatDuration(tracker.elapsedSeconds)}
-          </Text>
-          {(heartRateDevice || showCadence) && (
-            <View style={styles.hudExtras}>
-              {heartRateDevice && (
-                <View
-                  style={styles.hudPulse}
-                  accessible
-                  accessibilityLabel={
-                    heartRate.bpm !== null ? `Puls ${heartRate.bpm} slag per minut` : 'Ingen puls'
-                  }
-                >
-                  <Ionicons
-                    name={heartRate.bpm !== null ? 'heart' : 'heart-dislike-outline'}
-                    size={20}
-                    color={heartRate.bpm !== null ? colors.danger : colors.textDim}
-                  />
-                  <Text style={styles.hudPulseValue}>{heartRate.bpm ?? '--'}</Text>
-                  <Text style={styles.hudLabel}>BPM</Text>
-                </View>
-              )}
-              {showCadence && (
-                <View
-                  style={styles.hudPulse}
-                  accessible
-                  accessibilityLabel={
-                    cadence.spm !== null
-                      ? `Stegfrekvens ${cadence.spm} steg per minut`
-                      : 'Ingen stegfrekvens'
-                  }
-                >
-                  <Ionicons name="footsteps" size={20} color={colors.teal} />
-                  <Text style={styles.hudPulseValue}>{cadence.spm ?? '--'}</Text>
-                  <Text style={styles.hudLabel}>SPM</Text>
-                </View>
-              )}
+          <View style={styles.hudMetricsRow}>
+            <View style={styles.hudMetric}>
+              <Text style={styles.hudLabel}>DISTANS ({unitUpper})</Text>
+              <Text style={styles.hudValue}>
+                {formatDistance(tracker.distanceMeters, units)}
+              </Text>
             </View>
-          )}
-        </View>
 
-        <View style={styles.hudDivider} />
+            <View style={styles.hudMetric}>
+              <Text style={styles.hudLabel}>TEMPO (/{unitUpper})</Text>
+              <Text style={styles.hudValue}>
+                {formatPaceForUnit(tracker.currentPaceSecondsPerKm, units)}
+              </Text>
+            </View>
 
-        <View style={styles.hudMetricsRow}>
-          <View style={styles.hudMetric}>
-            <Text style={styles.hudLabel}>DISTANS ({unitUpper})</Text>
-            <Text style={styles.hudValue}>
-              {formatDistance(tracker.distanceMeters, units)}
-            </Text>
-          </View>
-
-          <View style={styles.hudMetric}>
-            <Text style={styles.hudLabel}>TEMPO (/{unitUpper})</Text>
-            <Text style={styles.hudValue}>
-              {formatPaceForUnit(tracker.currentPaceSecondsPerKm, units)}
-            </Text>
-          </View>
-
-          <View style={styles.hudMetric}>
-            <Text style={styles.hudLabel}>SNITT (/{unitUpper})</Text>
-            <Text style={styles.hudValue}>
-              {formatPaceForUnit(tracker.avgPaceSecondsPerKm, units)}
-            </Text>
+            <View style={styles.hudMetric}>
+              <Text style={styles.hudLabel}>SNITT (/{unitUpper})</Text>
+              <Text style={styles.hudValue}>
+                {formatPaceForUnit(tracker.avgPaceSecondsPerKm, units)}
+              </Text>
+            </View>
           </View>
         </View>
-      </View>
+      </ScrollView>
 
-      {/* Primary Action Controls */}
+      {/* Primary action controls stay pinned above the tab bar so they never scroll out of view */}
       <View style={styles.controlsRow}>
         {tracker.status === 'idle' && (
           <Pressable
@@ -332,16 +339,18 @@ export function TrackScreen({
           </>
         )}
       </View>
-    </ScrollView>
+    </View>
   );
 }
 
 const createStyles = (colors: Palette) =>
   StyleSheet.create({
+  screen: {
+    flex: 1,
+  },
   container: {
     padding: 18,
     gap: 14,
-    paddingBottom: 32,
   },
   topRow: {
     flexDirection: 'row',
@@ -357,22 +366,6 @@ const createStyles = (colors: Palette) =>
   subtitle: {
     color: colors.textMuted,
     fontSize: 13,
-  },
-  simPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: colors.surface,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  simLabel: {
-    color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
   },
   activityRow: {
     flexDirection: 'row',
@@ -433,7 +426,9 @@ const createStyles = (colors: Palette) =>
   },
   hudExtras: {
     flexDirection: 'row',
-    gap: 24,
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    columnGap: 24,
   },
   hudPulse: {
     flexDirection: 'row',
@@ -468,7 +463,11 @@ const createStyles = (colors: Palette) =>
   controlsRow: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 2,
+    paddingHorizontal: 18,
+    paddingVertical: 12,
+    backgroundColor: colors.bg,
+    borderTopWidth: 1,
+    borderColor: colors.border,
   },
   mainBtn: {
     flex: 1,
