@@ -8,7 +8,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { ACTIVITY_META, ActivityType, Workout } from '../types/workout';
+import { ACTIVITY_META, Workout } from '../types/workout';
 import { Palette } from '../theme';
 import { useSettings, useTheme } from '../context/SettingsContext';
 import { TrackerState } from '../hooks/useLocationTracker';
@@ -30,8 +30,6 @@ interface TrackScreenProps {
   heartRate: HeartRateState;
   cadence: CadenceState;
 }
-
-const ACTIVITIES: ActivityType[] = ['run', 'trail', 'walk', 'cycle'];
 
 export function TrackScreen({
   tracker,
@@ -56,11 +54,6 @@ export function TrackScreen({
   const planned = usePlannedSessions();
   // Guards against a double tap building and saving the same workout twice.
   const finishingRef = useRef(false);
-
-  const handleSelectPlanned = (session: PlannedSession | null) => {
-    onSelectPlannedSession(session);
-    if (session) tracker.setActivityType(session.activityType);
-  };
 
   const handleFinish = async () => {
     if (finishingRef.current) return;
@@ -121,44 +114,10 @@ export function TrackScreen({
         </View>
 
         {tracker.status === 'idle' && (
-          <View style={styles.activityRow}>
-            {ACTIVITIES.map((type) => {
-              const meta = ACTIVITY_META[type];
-              const selected = tracker.activityType === type;
-              return (
-                <Pressable
-                  key={type}
-                  onPress={() => tracker.setActivityType(type)}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected }}
-                  accessibilityLabel={meta.label}
-                  style={[
-                    styles.activityChip,
-                    selected && {
-                      borderColor: meta.color,
-                      backgroundColor: `${meta.color}22`,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.activityChipText,
-                      selected && { color: meta.color, fontWeight: '700' },
-                    ]}
-                  >
-                    {meta.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
-
-        {tracker.status === 'idle' && (
           <PlannedSessionsPanel
             state={planned}
             selectedId={plannedSession?.id ?? null}
-            onSelect={handleSelectPlanned}
+            onSelect={onSelectPlannedSession}
           />
         )}
 
@@ -366,24 +325,6 @@ const createStyles = (colors: Palette) =>
   subtitle: {
     color: colors.textMuted,
     fontSize: 13,
-  },
-  activityRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  activityChip: {
-    flex: 1,
-    paddingVertical: 9,
-    borderRadius: 12,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-  },
-  activityChipText: {
-    color: colors.textMuted,
-    fontSize: 13,
-    fontWeight: '600',
   },
   errorBanner: {
     flexDirection: 'row',

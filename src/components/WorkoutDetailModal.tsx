@@ -11,7 +11,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { ACTIVITY_META, ActivityType, Workout } from '../types/workout';
+import { ACTIVITY_META, Workout } from '../types/workout';
 import { Palette } from '../theme';
 import { useSettings, useTheme } from '../context/SettingsContext';
 import { calculateSplits, formatDuration, formatPace, workoutToGpx } from '../utils/geo';
@@ -33,8 +33,6 @@ interface WorkoutDetailModalProps {
   onLogToRoburforma: (workout: Workout) => Promise<{ success: boolean; message: string }>;
   onUpdate: (workout: Workout, edits: WorkoutEdits) => Promise<void>;
 }
-
-const ACTIVITIES: ActivityType[] = ['run', 'trail', 'walk', 'cycle'];
 
 export function WorkoutDetailModal({
   workout,
@@ -165,25 +163,6 @@ export function WorkoutDetailModal({
                 accessibilityLabel="Titel"
                 maxLength={80}
               />
-              <Text style={styles.inputLabel}>Aktivitet</Text>
-              <View style={styles.chipRow} accessibilityRole="radiogroup">
-                {ACTIVITIES.map((type) => {
-                  const m = ACTIVITY_META[type];
-                  const selected = draft.activityType === type;
-                  return (
-                    <Pressable
-                      key={type}
-                      onPress={() => setDraft((d) => ({ ...d, activityType: type }))}
-                      style={[styles.chip, selected && { borderColor: m.color, backgroundColor: `${m.color}22` }]}
-                      accessibilityRole="radio"
-                      accessibilityState={{ selected }}
-                      accessibilityLabel={m.label}
-                    >
-                      <Text style={[styles.chipText, selected && { color: m.color }]}>{m.label}</Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
               <Text style={styles.inputLabel}>Anteckningar</Text>
               <TextInput
                 style={[styles.input, styles.notesInput]}
@@ -504,24 +483,6 @@ const createStyles = (colors: Palette) =>
     color: colors.textMuted,
     fontSize: 14,
     lineHeight: 20,
-  },
-  chipRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  chip: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 10,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surfaceElevated,
-  },
-  chipText: {
-    color: colors.textMuted,
-    fontSize: 13,
-    fontWeight: '700',
   },
   editButtons: {
     flexDirection: 'row',

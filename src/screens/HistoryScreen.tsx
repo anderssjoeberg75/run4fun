@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import {
   FlatList,
   Pressable,
@@ -7,7 +7,7 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { ACTIVITY_META, ActivityType, Workout } from '../types/workout';
+import { ACTIVITY_META, Workout } from '../types/workout';
 import { Palette } from '../theme';
 import { useSettings, useTheme } from '../context/SettingsContext';
 import { RoutePreviewSvg } from '../components/RoutePreviewSvg';
@@ -20,14 +20,6 @@ interface HistoryScreenProps {
   onSeedDemo: () => Promise<void>;
 }
 
-const FILTERS: { key: 'all' | ActivityType; label: string }[] = [
-  { key: 'all', label: 'Alla' },
-  { key: 'run', label: 'Löpning' },
-  { key: 'trail', label: 'Trail' },
-  { key: 'walk', label: 'Promenad' },
-  { key: 'cycle', label: 'Cykling' },
-];
-
 export function HistoryScreen({
   workouts,
   onSelectWorkout,
@@ -36,13 +28,6 @@ export function HistoryScreen({
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { units } = useSettings().settings;
-  const [filter, setFilter] = useState<'all' | ActivityType>('all');
-
-  const filtered = useMemo(() => {
-    if (filter === 'all') return workouts;
-    return workouts.filter((w) => w.activityType === filter);
-  }, [filter, workouts]);
-
   return (
     <View style={styles.root}>
       <View style={styles.header}>
@@ -63,28 +48,8 @@ export function HistoryScreen({
         </Pressable>
       </View>
 
-      <View style={styles.filterRow}>
-        {FILTERS.map((f) => {
-          const active = filter === f.key;
-          return (
-            <Pressable
-              key={f.key}
-              onPress={() => setFilter(f.key)}
-              accessibilityRole="button"
-              accessibilityState={{ selected: active }}
-              accessibilityLabel={`Filtrera: ${f.label}`}
-              style={[styles.filterPill, active && styles.filterPillActive]}
-            >
-              <Text style={[styles.filterText, active && styles.filterTextActive]}>
-                {f.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-
       <FlatList
-        data={filtered}
+        data={workouts}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
         ListEmptyComponent={
@@ -190,33 +155,6 @@ const createStyles = (colors: Palette) =>
     color: colors.accent,
     fontSize: 12,
     fontWeight: '700',
-  },
-  filterRow: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 14,
-    flexWrap: 'wrap',
-  },
-  filterPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  filterPillActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  filterText: {
-    color: colors.textMuted,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  filterTextActive: {
-    color: colors.bg,
-    fontWeight: '800',
   },
   listContent: {
     gap: 12,
