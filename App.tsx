@@ -8,6 +8,7 @@ import { Palette } from './src/theme';
 import { SettingsProvider, useSettings, useTheme } from './src/context/SettingsContext';
 import { loadRoburformaAccount, localWorkoutRepository } from './src/storage/workoutRepository';
 import { logWorkoutToRoburforma } from './src/services/roburforma';
+import { syncRoburformaProfile } from './src/services/roburformaProfileSync';
 import { estimateCalories } from './src/utils/geo';
 import { TrackScreen } from './src/screens/TrackScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
@@ -70,7 +71,7 @@ export default function App() {
 function AppContent() {
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const { settings } = useSettings();
+  const { settings, updateSettings } = useSettings();
   const [activeTab, setActiveTab] = useState<TabKey>('track');
   const [workouts, setWorkouts] = useState<Workout[]>([]);
   // False until stored workouts are read; the server sync must not see the empty start list.
@@ -124,6 +125,13 @@ function AppContent() {
     const loaded = await localWorkoutRepository.getAll();
     setWorkouts(loaded);
   }, []);
+
+  // Weight, age, pulse and heart rate zones come from RoburformaAI when signed in.
+  useEffect(() => {
+    loadRoburformaAccount()
+      .then((acc) => (acc ? syncRoburformaProfile(acc, updateSettings) : undefined))
+      .catch(() => undefined);
+  }, [updateSettings]);
 
   useEffect(() => {
     let cancelled = false;
