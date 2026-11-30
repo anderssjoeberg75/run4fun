@@ -65,6 +65,14 @@
         {
           "motionPermission": "Run4fun använder rörelsesensorn för att mäta din stegfrekvens under passet."
         }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "extraProguardRules": "# Room creates *_Impl databases (e.g. WorkManager's WorkDatabase_Impl) via reflection;\n# R8 full mode strips their no-arg constructor without this rule.\n-keep class * extends androidx.room.RoomDatabase { <init>(); }"
+          }
+        }
       ]
     ]
   }

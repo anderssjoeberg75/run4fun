@@ -201,7 +201,7 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
         const { status: perm } = await Location.requestForegroundPermissionsAsync();
         if (perm !== 'granted') {
           if (!cancelled) {
-            setPermissionError('Platsbehörighet nekades. Aktivera GPS eller testa med GPS-simulatorn.');
+            setPermissionError('Platsbehörighet nekades. Aktivera platsåtkomst för Run4fun i telefonens inställningar.');
           }
           return;
         }
@@ -331,7 +331,7 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
 
     const { status: perm } = await Location.requestForegroundPermissionsAsync();
     if (perm !== 'granted') {
-      setPermissionError('GPS-behörighet krävs för live-spårning. Du kan även slå på GPS-simulatorn.');
+      setPermissionError('GPS-behörighet krävs för live-spårning. Aktivera platsåtkomst för Run4fun i telefonens inställningar.');
       return false;
     }
 
