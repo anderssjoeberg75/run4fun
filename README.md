@@ -21,7 +21,7 @@ En Runkeeper-inspirerad träningsapp byggd med **React Native + Expo + TypeScrip
 - **Engo-glasögon (Bluetooth)**: Para Engo-glasögon (ActiveLook) under `Inställningar → Engo-glasögon`. Under passet visas tid, distans, tempo och snittempo i glasögonen – och puls och snittpuls om ett pulsband är parat – uppdaterat varje sekund. Se [Engo-glasögon](#engo-glasögon) nedan.
 - **Stegfrekvens**: Steg per minut (SPM) mäts med telefonens inbyggda stegräknare vid löpning, trail och promenad – ingen extra utrustning behövs. Visas live bredvid pulsen och som snitt per pass.
 - **Under passet**: Röstcoach (tid, distans och tempo per km/mile), auto-paus vid stillastående, skärmen hålls tänd och haptisk feedback. Allt går att slå av och på under `Inställningar`.
-- **Profil (`Profil`)**: Vikt, ålder, veckomål, maxpuls och vilopuls samt dina fem pulszoner. Är du inloggad på RoburformaAI hämtas maxpuls, vilopuls och pulszoner därifrån (`GET /api/v1/external/heart-rate-zones`) – samma zoner som träningsplanen använder – och sparas för användning utan nät. Annars räknas zonerna enligt Karvonen från värdena du anger (maxpuls uppskattas från ålder om den saknas).
+- **Profil (`Profil`)**: Vikt, ålder, veckomål, maxpuls och vilopuls samt dina fem pulszoner. Är du inloggad på RoburformaAI hämtas vikt, ålder, maxpuls, vilopuls och pulszoner därifrån (`GET /api/v1/external/profile` och `/heart-rate-zones`) – samma zoner som träningsplanen använder – och sparas för användning utan nät; de fälten är då låsta i appen. Annars räknas zonerna enligt Karvonen från värdena du anger (maxpuls uppskattas från ålder om den saknas).
 - **Inställningar**: Inloggning till RoburformaAI, pulsband, Engo-glasögon, km eller miles, ljust/mörkt/systemtema samt export och återställning av alla pass som JSON-backup.
 - **Lagring**: Pass sparas först i telefonen via `AsyncStorage` (`src/storage/workoutRepository.ts`), och RoburformaAI-nyckeln i telefonens säkra nyckelförråd (`expo-secure-store`). När du är inloggad på RoburformaAI kopieras pass och inställningar dessutom till Run4funs egen databas via [Run4fun-API:et](#run4fun-api).
 
@@ -124,9 +124,13 @@ och [`docs/superpowers/plans/2026-11-30-engo-glasses.md`](docs/superpowers/plans
 Logga in med samma e-post och lösenord som på [app.roburformaai.app](https://app.roburformaai.app)
 under `Inställningar → RoburformaAI`. Mer behövs inte.
 
-- **Planerade pass**: Löp-, trail-, promenad- och cykelpass för de närmaste 7 dagarna visas under
-  `Spåra`. Tryck på ett pass och sedan **Kör** – appen guidar steg för steg (uppvärmning, intervaller,
-  vila, nedvarvning) med nedräkning och röstcoach.
+- **Dagens pass**: Dagens planerade löppass (väg och trail) visas under `Spåra` som
+  "Dagens pass · RoburformaAI"; cykel- och gångpass och övriga dagar visas inte. Tryck på passet och
+  sedan **Kör** – appen guidar steg för steg (uppvärmning, intervaller, vila, nedvarvning) med
+  nedräkning och röstcoach, och passet sparas som löpning.
+- **Profil**: Vikt, ålder, maxpuls, vilopuls och pulszoner hämtas från RoburformaAI när appen startar
+  och när du öppnar `Profil`. De värden RoburformaAI har är låsta i appen (ändra dem i RoburformaAI);
+  saknas ett värde där kan du fylla i det i appen. Ålder räknas ut från födelsedatum om bara det finns.
 - **Loggning tillbaka**: Avslutade pass skickas automatiskt till RoburformaAI (går att slå av), eller
   manuellt med **Logga i RoburformaAI** i passets detaljvy.
 - **Säkerhet**: Lösenordet sparas aldrig. Vid inloggning skapar appen en personlig API-nyckel (läs +
@@ -140,6 +144,7 @@ under `Inställningar → RoburformaAI`. Mer behövs inte.
 | Skapa nyckel | `POST /api/v1/external/keys` |
 | Hämta planerade pass | `GET /api/v1/external/training-plan?days=7` |
 | Hämta pulszoner | `GET /api/v1/external/heart-rate-zones` |
+| Hämta vikt och ålder | `GET /api/v1/external/profile` |
 | Logga genomfört pass | `POST /api/v1/external/activities` |
 
 ### Datalagring
