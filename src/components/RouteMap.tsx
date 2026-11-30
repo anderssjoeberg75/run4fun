@@ -25,8 +25,7 @@ const DEFAULT_REGION: Region = {
 // Google Maps on Android crashes the whole app when no API key is configured
 // (see app.config.js), so fall back to a placeholder instead of rendering MapView.
 const mapsAvailable =
-  Platform.OS !== 'android' ||
-  Boolean(Constants.expoConfig?.android?.config?.googleMaps?.apiKey);
+  Platform.OS !== 'android' || Constants.expoConfig?.extra?.googleMapsConfigured === true;
 
 export function RouteMap(props: RouteMapProps) {
   return mapsAvailable ? <NativeRouteMap {...props} /> : <MapUnavailable {...props} />;
