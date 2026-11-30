@@ -59,6 +59,8 @@ export function useRun4funSync(
   const workoutsRef = useRef(workouts);
   const settingsRef = useRef(settings);
   const flushing = useRef(false);
+  // Set when a flush is asked for while one is running, so new changes go out right after it.
+  const flushAgain = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -74,9 +76,14 @@ export function useRun4funSync(
     ]).catch(() => undefined);
   }, []);
 
-  const flush = useCallback(async () => {
-    if (!loaded.current || flushing.current || queue.current.length === 0) return;
+  const flush = useCallback(async (): Promise<void> => {
+    if (!loaded.current || queue.current.length === 0) return;
+    if (flushing.current) {
+      flushAgain.current = true;
+      return;
+    }
     flushing.current = true;
+    flushAgain.current = false;
     try {
       const account = await loadRoburformaAccount();
       if (!account) return; // signed out: keep everything queued
@@ -120,8 +127,18 @@ export function useRun4funSync(
       }
     } finally {
       flushing.current = false;
+      if (flushAgain.current) {
+        flushAgain.current = false;
+        setTimeout(() => {
+          flushRef.current().catch(() => undefined);
+        }, 0);
+      }
     }
   }, [persist]);
+  const flushRef = useRef(flush);
+  useEffect(() => {
+    flushRef.current = flush;
+  }, [flush]);
 
   const scheduleFlush = useCallback(() => {
     if (timer.current) clearTimeout(timer.current);
