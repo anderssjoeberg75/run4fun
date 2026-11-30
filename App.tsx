@@ -21,6 +21,7 @@ import { usePlannedSessionCoach } from './src/hooks/usePlannedSessionCoach';
 import { useHeartRateMonitor } from './src/hooks/useHeartRateMonitor';
 import { useCadence } from './src/hooks/useCadence';
 import { useEngoGlasses } from './src/hooks/useEngoGlasses';
+import { useRun4funSync } from './src/hooks/useRun4funSync';
 import { PlannedSession } from './src/services/roburforma';
 import { GlassesMetrics } from './src/utils/activelook';
 import { summarizeHeartRate } from './src/utils/heartRate';
@@ -114,6 +115,8 @@ function AppContent() {
     ]
   );
   const glasses = useEngoGlasses(settings.glassesDevice, glassesMetrics);
+  // Copies workouts and settings to the Run4fun API; the phone stays the source of truth.
+  const sync = useRun4funSync(workouts, settings);
 
   const reloadWorkouts = useCallback(async () => {
     const loaded = await localWorkoutRepository.getAll();
@@ -216,6 +219,7 @@ function AppContent() {
               onWorkoutsImported={reloadWorkouts}
               heartRate={heartRate}
               glasses={glasses}
+              sync={sync}
             />
           )}
         </View>
