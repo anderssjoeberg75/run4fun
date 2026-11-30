@@ -7,11 +7,13 @@ API:et körs på **app01** (192.168.101.102) bredvid RoburformaAI, men som en eg
 | Kod | `/opt/run4fun-api` (ägare `root:run4fun`), venv i `/opt/run4fun-api/venv` |
 | Tjänst | `run4fun-api.service`, användare `run4fun`, `127.0.0.1:8002` |
 | Hemligheter | `/etc/run4fun/api.env` (600, `run4fun`): `RUN4FUN_DB_HOST=192.168.101.106`, `_PORT`, `_NAME`, `_USER`, `_PASSWORD` |
-| nginx | `/etc/nginx/sites-available/run4fun-api` → `sites-enabled`, certifikat från `/etc/healthchat/certs` |
+| nginx | `/etc/nginx/sites-available/run4fun-api` → `sites-enabled`, egen sajt på port 443 och 8000 (delas per namn med andra sajter) |
+| Certifikat | eget självsignerat i `/etc/run4fun/certs` (proxyn på 192.168.101.3 har det betrodda certifikatet utåt) |
 | Databas | ext-db 192.168.101.106 (`db.andrix.se` pekar på den publika adressen där 3306 är stängd, därför LAN-adressen) |
 
-Trafik utifrån kommer via **192.168.101.3** till port 443 (port 8000 används av annat och lyssnar inte för Run4fun). Där och i DNS måste `run4fun.andrix.se` peka på
-app01, på samma sätt som `mcp.roburformaai.app`.
+Trafik utifrån kommer via proxyn **192.168.101.3**, som skickar `run4fun.andrix.se` till app01 port 8000 precis som de andra sajterna; nginx väljer Run4fun-sajten på Host-namnet. Intern DNS (192.168.100.1) pekar `run4fun.andrix.se` på 192.168.101.3.
+
+API:et är fristående: egen tjänst, systemanvändare, venv, databas och databasanvändare, nginx-sajt och certifikat. Det enda det delar med RoburformaAI är nginx-processen på app01 och att inloggningen görs med RoburformaAI-nyckeln.
 
 ## Uppdatera koden
 
