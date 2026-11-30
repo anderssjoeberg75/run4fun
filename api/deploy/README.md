@@ -10,7 +10,7 @@ API:et körs på **app01** (192.168.101.102) bredvid RoburformaAI, men som en eg
 | nginx | `/etc/nginx/sites-available/run4fun-api` → `sites-enabled`, certifikat från `/etc/healthchat/certs` |
 | Databas | ext-db 192.168.101.106 (`db.andrix.se` pekar på den publika adressen där 3306 är stängd, därför LAN-adressen) |
 
-Trafik utifrån kommer via **192.168.101.3**. Där och i DNS måste `run4fun.andrix.se` peka på
+Trafik utifrån kommer via **192.168.101.3** till port 443 (port 8000 används av annat och lyssnar inte för Run4fun). Där och i DNS måste `run4fun.andrix.se` peka på
 app01, på samma sätt som `mcp.roburformaai.app`.
 
 ## Uppdatera koden
