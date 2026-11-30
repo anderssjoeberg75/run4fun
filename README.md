@@ -157,43 +157,20 @@ under `Inställningar → RoburformaAI`. Mer behövs inte.
 
 ## Run4fun-API
 
-Ett eget litet API (`api/`, FastAPI i Python) sparar pass och inställningar i databasen `run4fun`.
-Det körs på samma server som RoburformaAI men som en helt separat tjänst.
+Pass och inställningar sparas också i Run4funs egen databas via ett fristående API på
+**`https://run4fun.andrix.se`** (`expo.extra.run4funApiUrl` i `app.json`). API:et, databasschemat och
+driftsättningen finns i ett eget repo:
+[anderssjoeberg75/Run4fun-API](https://github.com/anderssjoeberg75/Run4fun-API) (privat).
 
-| Del | Var |
-| --- | --- |
-| Adress | `https://run4fun.andrix.se` (`expo.extra.run4funApiUrl` i `app.json`) |
-| Tjänst | systemd `run4fun-api` på app01, `127.0.0.1:8002`, bakom nginx (`api/deploy/`) |
-| Databas | MariaDB `run4fun` på `db.andrix.se` (ext-db), schema i `db/schema.sql` |
-| Hemligheter | `/etc/run4fun/api.env` på servern och `.env` lokalt – aldrig i git |
-
-**Inloggning:** appen skickar sin RoburformaAI-nyckel (`Authorization: Bearer hck_…`). API:et frågar
-RoburformaAI (`GET /api/v1/external/status`) vem nyckeln tillhör och sparar passen under det kontot.
-Nyckeln behöver `write` för att spara och radera; `read` räcker för att läsa.
-
-| Metod | Väg | Vad |
-| --- | --- | --- |
-| GET | `/health` | Lever tjänsten och når databasen |
-| GET / PUT | `/v1/settings` | Hämta / spara inställningar |
-| GET | `/v1/workouts` | Lista pass (utan rutt), nyast först |
-| GET / PUT / DELETE | `/v1/workouts/{id}` | Hämta / spara / radera ett pass med rutt och kilometertider |
+**Inloggning:** appen skickar sin RoburformaAI-nyckel; API:et frågar RoburformaAI vem nyckeln tillhör och
+sparar passen under det kontot. Appen använder `PUT`/`DELETE /v1/workouts/{id}` och `PUT /v1/settings`
+(`src/services/run4funApi.ts`).
 
 **Synk i appen** (`src/hooks/useRun4funSync.ts`): varje sparat, redigerat eller raderat pass och varje
 ändring av inställningarna läggs i en kö i telefonen och skickas när du är inloggad på RoburformaAI och
 har nät; annars försöker appen igen senare. Första gången laddas alla pass upp. Exempelpass skickas inte,
 och byter du RoburformaAI-konto börjar synken om för det kontot. Status syns under
 `Inställningar → Backup`.
-
-**Utveckla och testa:**
-
-```bash
-cd api
-python -m venv .venv && .venv/Scripts/pip install -r requirements-dev.txt   # macOS/Linux: .venv/bin/pip
-.venv/Scripts/python -m pytest                                               # kör mot run4fun_test
-```
-
-Testerna läser `RUN4FUN_DB_*` från `.env` i repots rot och använder databasen `run4fun_test`.
-Driftsättning och uppdatering beskrivs i [`api/deploy/README.md`](api/deploy/README.md).
 
 ## På gång: aktiv coach under passet
 

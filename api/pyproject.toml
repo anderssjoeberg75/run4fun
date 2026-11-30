@@ -1,9 +1,0 @@
-[project]
-name = "run4fun-api"
-version = "0.1.0"
-description = "Run4fun API: stores workouts and settings in MariaDB"
-requires-python = ">=3.12"
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-pythonpath = ["."]
