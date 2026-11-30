@@ -16,12 +16,15 @@ import { localWorkoutRepository } from '../storage/workoutRepository';
 import { exportBackup, pickBackup } from '../services/backup';
 import { HeartRateCard } from '../components/HeartRateCard';
 import { HeartRateState } from '../hooks/useHeartRateMonitor';
+import { GlassesCard } from '../components/GlassesCard';
+import { GlassesState } from '../hooks/useEngoGlasses';
 import { RoburformaLoginCard } from '../components/RoburformaLoginCard';
 
 interface SettingsScreenProps {
   workouts: Workout[];
   onWorkoutsImported: () => Promise<void>;
   heartRate: HeartRateState;
+  glasses: GlassesState;
 }
 
 function Segmented<T extends string>({
@@ -93,7 +96,12 @@ function ToggleRow({
   );
 }
 
-export function SettingsScreen({ workouts, onWorkoutsImported, heartRate }: SettingsScreenProps) {
+export function SettingsScreen({
+  workouts,
+  onWorkoutsImported,
+  heartRate,
+  glasses,
+}: SettingsScreenProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { settings, updateSettings } = useSettings();
@@ -187,6 +195,8 @@ export function SettingsScreen({ workouts, onWorkoutsImported, heartRate }: Sett
       </View>
 
       <HeartRateCard heartRate={heartRate} />
+
+      <GlassesCard glasses={glasses} />
 
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Utseende</Text>

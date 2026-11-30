@@ -20,7 +20,10 @@ import { useWorkoutFeedback } from './src/hooks/useWorkoutFeedback';
 import { usePlannedSessionCoach } from './src/hooks/usePlannedSessionCoach';
 import { useHeartRateMonitor } from './src/hooks/useHeartRateMonitor';
 import { useCadence } from './src/hooks/useCadence';
+import { useEngoGlasses } from './src/hooks/useEngoGlasses';
 import { PlannedSession } from './src/services/roburforma';
+import { GlassesMetrics } from './src/utils/activelook';
+import { summarizeHeartRate } from './src/utils/heartRate';
 
 type TabKey = 'track' | 'history' | 'stats' | 'profile' | 'settings';
 
@@ -79,6 +82,38 @@ function AppContent() {
   // Selected RoburformaAI session; owned here so its step guide survives tab switches.
   const [plannedSession, setPlannedSession] = useState<PlannedSession | null>(null);
   usePlannedSessionCoach(tracker, plannedSession, settings);
+  // Mirrors the Track screen on paired Engo glasses; null before a workout starts.
+  const hasStrap = settings.heartRateDevice !== null;
+  const glassesMetrics = useMemo<GlassesMetrics | null>(
+    () =>
+      tracker.status === 'idle'
+        ? null
+        : {
+            elapsedSeconds: tracker.elapsedSeconds,
+            distanceMeters: tracker.distanceMeters,
+            currentPaceSecondsPerKm: tracker.currentPaceSecondsPerKm,
+            avgPaceSecondsPerKm: tracker.avgPaceSecondsPerKm,
+            units: settings.units,
+            ...(hasStrap
+              ? {
+                  heartRate: heartRate.bpm,
+                  avgHeartRate: summarizeHeartRate(tracker.route)?.avgHeartRate ?? null,
+                }
+              : null),
+          },
+    [
+      tracker.status,
+      tracker.elapsedSeconds,
+      tracker.distanceMeters,
+      tracker.currentPaceSecondsPerKm,
+      tracker.avgPaceSecondsPerKm,
+      tracker.route,
+      settings.units,
+      hasStrap,
+      heartRate.bpm,
+    ]
+  );
+  const glasses = useEngoGlasses(settings.glassesDevice, glassesMetrics);
 
   const reloadWorkouts = useCallback(async () => {
     const loaded = await localWorkoutRepository.getAll();
@@ -180,6 +215,7 @@ function AppContent() {
               workouts={workouts}
               onWorkoutsImported={reloadWorkouts}
               heartRate={heartRate}
+              glasses={glasses}
             />
           )}
         </View>
