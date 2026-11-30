@@ -75,7 +75,7 @@ uppgift i kön; kön skickas när appen har en RoburformaAI-nyckel och nät, och
 start eller ändring. Första gången laddas alla lokala pass upp. Inställningar visar "Senast synkad".
 API-adressen ligger i `app.json` (`extra.run4funApiUrl`).
 
-**Nåbarhet:** nginx-sajt för `run4fun.roburformaai.app` på app01 → `127.0.0.1:8002`. Användaren lägger
+**Nåbarhet:** nginx-sajt för `run4fun.andrix.se` på app01 → `127.0.0.1:8002`. Användaren lägger
 till värdnamnet i DNS och i proxyn på 192.168.101.3.
 
 ## Lämnas åt byggaren

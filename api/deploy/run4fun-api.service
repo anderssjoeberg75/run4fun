@@ -1,5 +1,5 @@
 [Unit]
-Description=Run4fun API (run4fun.roburformaai.app)
+Description=Run4fun API (run4fun.andrix.se)
 After=network.target healthchat.service
 
 [Service]

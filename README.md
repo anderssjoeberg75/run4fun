@@ -157,7 +157,7 @@ Det körs på samma server som RoburformaAI men som en helt separat tjänst.
 
 | Del | Var |
 | --- | --- |
-| Adress | `https://run4fun.roburformaai.app` (`expo.extra.run4funApiUrl` i `app.json`) |
+| Adress | `https://run4fun.andrix.se` (`expo.extra.run4funApiUrl` i `app.json`) |
 | Tjänst | systemd `run4fun-api` på app01, `127.0.0.1:8002`, bakom nginx (`api/deploy/`) |
 | Databas | MariaDB `run4fun` på `db.andrix.se` (ext-db), schema i `db/schema.sql` |
 | Hemligheter | `/etc/run4fun/api.env` på servern och `.env` lokalt – aldrig i git |

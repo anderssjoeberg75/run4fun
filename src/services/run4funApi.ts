@@ -3,7 +3,7 @@ import { Platform } from 'react-native';
 import { AppSettings, Workout } from '../types/workout';
 import { SendResult } from '../utils/syncQueue';
 
-/** Run4fun API (api/ in this repo), e.g. https://run4fun.roburformaai.app. */
+/** Run4fun API (api/ in this repo), e.g. https://run4fun.andrix.se. */
 const baseUrl = (Constants.expoConfig?.extra?.run4funApiUrl as string | undefined)?.replace(/\/$/, '');
 
 /** Web builds cannot reach the API (CORS); the phone app syncs. */
