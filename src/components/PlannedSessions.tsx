@@ -5,6 +5,7 @@ import { ACTIVITY_META } from '../types/workout';
 import { Palette } from '../theme';
 import { useTheme } from '../context/SettingsContext';
 import { getStepProgress, PlannedSession } from '../services/roburforma';
+import { sessionsForToday } from '../utils/plannedToday';
 import { PlannedSessionsState } from '../hooks/usePlannedSessions';
 import { formatDuration } from '../utils/geo';
 
@@ -31,13 +32,14 @@ export function PlannedSessionsPanel({ state, selectedId, onSelect }: PanelProps
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   if (!state.connected) return null;
+  const today = sessionsForToday(state.sessions);
 
   return (
     <View style={styles.card}>
       <View style={styles.headerRow}>
         <View style={styles.headerLeft}>
           <Ionicons name="calendar-outline" size={16} color={colors.primary} />
-          <Text style={styles.headerTitle}>Planerade pass · RoburformaAI</Text>
+          <Text style={styles.headerTitle}>Dagens pass · RoburformaAI</Text>
         </View>
         <Pressable
           onPress={state.refresh}
@@ -55,11 +57,11 @@ export function PlannedSessionsPanel({ state, selectedId, onSelect }: PanelProps
       </View>
 
       {state.error && <Text style={styles.error}>{state.error}</Text>}
-      {!state.error && !state.loading && state.sessions.length === 0 && (
-        <Text style={styles.empty}>Inga löp-, gång- eller cykelpass planerade de närmaste 7 dagarna.</Text>
+      {!state.error && !state.loading && today.length === 0 && (
+        <Text style={styles.empty}>Inget pass planerat i dag.</Text>
       )}
 
-      {state.sessions.map((s) => {
+      {today.map((s) => {
         const meta = ACTIVITY_META[s.activityType];
         const selected = s.id === selectedId;
         return (
