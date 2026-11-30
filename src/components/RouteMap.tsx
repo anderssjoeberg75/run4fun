@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import Constants from 'expo-constants';
 import MapView, { Marker, Polyline, Region } from 'react-native-maps';
 import { Ionicons } from '@expo/vector-icons';
 import { GeoPoint } from '../types/workout';
@@ -21,7 +22,30 @@ const DEFAULT_REGION: Region = {
   longitudeDelta: 0.015,
 };
 
-export function RouteMap({
+// Google Maps on Android crashes the whole app when no API key is configured
+// (see app.config.js), so fall back to a placeholder instead of rendering MapView.
+const mapsAvailable =
+  Platform.OS !== 'android' || Constants.expoConfig?.extra?.googleMapsConfigured === true;
+
+export function RouteMap(props: RouteMapProps) {
+  return mapsAvailable ? <NativeRouteMap {...props} /> : <MapUnavailable {...props} />;
+}
+
+function MapUnavailable({ route, height = 280 }: RouteMapProps) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  return (
+    <View
+      style={[styles.container, styles.unavailable, { height }]}
+      accessibilityLabel={`Karta ej tillgänglig, rutt med ${route.length} punkter`}
+    >
+      <Ionicons name="map-outline" size={28} color={colors.textDim} />
+      <Text style={styles.unavailableText}>Karta ej tillgänglig i denna version</Text>
+    </View>
+  );
+}
+
+function NativeRouteMap({
   route,
   currentLocation,
   followUser = false,
@@ -165,6 +189,15 @@ const createStyles = (colors: Palette) =>
     borderWidth: 1,
     borderColor: colors.border,
     position: 'relative',
+  },
+  unavailable: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 8,
+  },
+  unavailableText: {
+    color: colors.textDim,
+    fontSize: 13,
   },
   locateBtn: {
     position: 'absolute',

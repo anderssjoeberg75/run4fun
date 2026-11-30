@@ -5,6 +5,12 @@ module.exports = ({ config }) => {
   const apiKey = process.env.GOOGLE_MAPS_API_KEY;
   return {
     ...config,
+    extra: {
+      ...config.extra,
+      // Expo strips android.config from the runtime manifest, so expose only
+      // whether a key exists; RouteMap uses it to avoid the no-key crash.
+      googleMapsConfigured: Boolean(apiKey),
+    },
     android: {
       ...config.android,
       config: {
