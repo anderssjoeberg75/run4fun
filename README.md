@@ -116,9 +116,6 @@ Run4fun kan visa passet i Engo-glasögon (och andra glasögon på ActiveLook-pla
   är låst, så glasögonen kan visa gamla siffror med telefonen i fickan – kontrollera det vid första
   provet.
 
-Design och plan: [`docs/superpowers/specs/2026-11-30-engo-glasses-design.md`](docs/superpowers/specs/2026-11-30-engo-glasses-design.md)
-och [`docs/superpowers/plans/2026-11-30-engo-glasses.md`](docs/superpowers/plans/2026-11-30-engo-glasses.md).
-
 ## RoburformaAI – planerade pass
 
 Logga in med samma e-post och lösenord som på [app.roburformaai.app](https://app.roburformaai.app)
