@@ -109,21 +109,34 @@ def put_workout(
         raise HTTPException(status_code=422, detail="Passets id matchar inte adressen.")
     data = body.model_dump()
     with conn.cursor() as cur:
-        cur.execute("SELECT user_id FROM workouts WHERE id = %s", (workout_id,))
+        # Lock the row (or the gap where it would go) so the ownership check and the write
+        # below happen as one step even if another user uploads the same id at the same time.
+        cur.execute("SELECT user_id FROM workouts WHERE id = %s FOR UPDATE", (workout_id,))
         existing = cur.fetchone()
         if existing and existing["user_id"] != user_id:
             # Another user's id: behave as if it does not exist, and do not overwrite it.
+            conn.rollback()
             raise HTTPException(status_code=404, detail="Passet finns inte.")
         values = [
             _to_db_time(data[c]) if c in _TIME_COLUMNS else data[c] for c in _SUMMARY_COLUMNS
         ]
         cols = ", ".join(["user_id", *_SUMMARY_COLUMNS])
-        updates = ", ".join(f"{c} = VALUES({c})" for c in _SUMMARY_COLUMNS if c != "id")
+        # Only the owner's upload may change an existing row.
+        updates = ", ".join(
+            f"{c} = IF(user_id = VALUES(user_id), VALUES({c}), {c})"
+            for c in _SUMMARY_COLUMNS
+            if c != "id"
+        )
         cur.execute(
             f"INSERT INTO workouts ({cols}) VALUES ({', '.join(['%s'] * (len(_SUMMARY_COLUMNS) + 1))}) "
             f"ON DUPLICATE KEY UPDATE {updates}",
             (user_id, *values),
         )
+        cur.execute("SELECT user_id FROM workouts WHERE id = %s", (workout_id,))
+        owner = cur.fetchone()
+        if not owner or owner["user_id"] != user_id:
+            conn.rollback()
+            raise HTTPException(status_code=404, detail="Passet finns inte.")
         # Replace route and splits so a retried or edited upload never duplicates them.
         cur.execute("DELETE FROM workout_points WHERE workout_id = %s", (workout_id,))
         cur.execute("DELETE FROM workout_splits WHERE workout_id = %s", (workout_id,))
