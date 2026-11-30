@@ -8,7 +8,8 @@ const UNSUPPORTED = 'Engo-glasögon stöds bara i mobilappen.';
 
 export function scanGlasses(
   _onFound: (device: HeartRateDevice) => void,
-  onError: (message: string) => void
+  onError: (message: string) => void,
+  _onEnded?: () => void
 ): () => void {
   onError(UNSUPPORTED);
   return () => undefined;

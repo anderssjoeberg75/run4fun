@@ -1,6 +1,6 @@
 import { Subscription } from 'react-native-ble-plx';
 import { HeartRateDevice } from '../types/workout';
-import { getBleManager as getManager } from './bleManager';
+import { getBleManager as getManager, startExclusiveScan } from './bleManager';
 import {
   base64ToBytes,
   HEART_RATE_MEASUREMENT_UUID,
@@ -18,27 +18,26 @@ export { bluetoothProblem, requestBluetoothPermissions } from './bleManager';
 
 const CONNECT_TIMEOUT_MS = 10_000;
 
-/** Scans for nearby heart rate straps. Returns a function that stops the scan. */
+/**
+ * Scans for nearby heart rate straps. Returns a function that stops the scan;
+ * `onEnded` fires if another scan (e.g. for glasses) takes over.
+ */
 export function scanHeartRateStraps(
   onFound: (device: HeartRateDevice) => void,
-  onError: (message: string) => void
+  onError: (message: string) => void,
+  onEnded: () => void
 ): () => void {
-  const ble = getManager();
   const seen = new Set<string>();
-  ble
-    .startDeviceScan([HEART_RATE_SERVICE_UUID], null, (error, device) => {
-      if (error) {
-        onError(error.message);
-        return;
-      }
-      if (!device || seen.has(device.id)) return;
+  return startExclusiveScan(
+    [HEART_RATE_SERVICE_UUID],
+    (device) => {
+      if (seen.has(device.id)) return;
       seen.add(device.id);
       onFound({ id: device.id, name: device.name ?? device.localName ?? 'Pulsband' });
-    })
-    .catch((err: unknown) => onError(err instanceof Error ? err.message : String(err)));
-  return () => {
-    ble.stopDeviceScan().catch(() => undefined);
-  };
+    },
+    onError,
+    onEnded
+  );
 }
 
 /**

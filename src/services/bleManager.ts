@@ -1,5 +1,5 @@
 import { PermissionsAndroid, Platform } from 'react-native';
-import { BleManager, State } from 'react-native-ble-plx';
+import { BleManager, Device, State } from 'react-native-ble-plx';
 
 // react-native-ble-plx supports a single BleManager per app; the chest strap and the
 // glasses share this one.
@@ -7,6 +7,42 @@ let manager: BleManager | null = null;
 export function getBleManager(): BleManager {
   if (!manager) manager = new BleManager();
   return manager;
+}
+
+// ble-plx keeps one scan listener; a second startDeviceScan would silently hijack the first.
+let currentScan: { onEnded: () => void } | null = null;
+
+/**
+ * Starts a scan, first ending any scan another screen started (it is told via `onEnded`).
+ * The returned stop only stops the scan if it is still the current one.
+ */
+export function startExclusiveScan(
+  serviceUUIDs: string[] | null,
+  onDevice: (device: Device) => void,
+  onError: (message: string) => void,
+  onEnded: () => void
+): () => void {
+  const ble = getBleManager();
+  if (currentScan) {
+    const previous = currentScan;
+    currentScan = null;
+    ble.stopDeviceScan().catch(() => undefined);
+    previous.onEnded();
+  }
+  const scan = { onEnded };
+  currentScan = scan;
+  ble
+    .startDeviceScan(serviceUUIDs, null, (error, device) => {
+      if (currentScan !== scan) return;
+      if (error) onError(error.message);
+      else if (device) onDevice(device);
+    })
+    .catch((err: unknown) => onError(err instanceof Error ? err.message : String(err)));
+  return () => {
+    if (currentScan !== scan) return;
+    currentScan = null;
+    ble.stopDeviceScan().catch(() => undefined);
+  };
 }
 
 /** Asks for the Bluetooth permissions needed to scan and connect. */

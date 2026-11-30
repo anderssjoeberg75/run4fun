@@ -50,7 +50,9 @@ export function GlassesCard({ glasses }: { glasses: GlassesState }) {
       (message) => {
         setError(message);
         stopScan();
-      }
+      },
+      // Another card started its own scan; ours has already been stopped.
+      stopScan
     );
     timerRef.current = setTimeout(stopScan, SCAN_MS);
   };

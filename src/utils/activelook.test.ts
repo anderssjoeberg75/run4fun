@@ -92,10 +92,15 @@ describe('chunkFrame', () => {
 });
 
 describe('buildGlassesScreen', () => {
+  it('starts every screen by resetting any hold left over from an aborted screen', () => {
+    assert.equal(hex(buildGlassesScreen(null)[0]), 'FF390006FFAA');
+    assert.equal(hex(buildGlassesScreen(RUN)[0]), 'FF390006FFAA');
+  });
+
   it('shows a ready screen when no workout is running', () => {
     const frames = buildGlassesScreen(null);
-    assert.equal(hex(frames[0]), hex(holdFrame()));
-    assert.equal(hex(frames[1]), hex(clearFrame()));
+    assert.equal(hex(frames[1]), hex(holdFrame()));
+    assert.equal(hex(frames[2]), hex(clearFrame()));
     assert.equal(hex(frames[frames.length - 1]), hex(flushFrame()));
     assert.ok(decodeTextFrames(frames).includes('Run4fun - redo'));
   });

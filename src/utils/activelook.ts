@@ -30,6 +30,8 @@ export function encodeFrame(cmd: number, data: number[] = []): Uint8Array {
 export const clearFrame = () => encodeFrame(CMD_CLEAR);
 export const holdFrame = () => encodeFrame(CMD_HOLD_FLUSH, [0]);
 export const flushFrame = () => encodeFrame(CMD_HOLD_FLUSH, [1]);
+/** Clears every stacked hold, so a screen aborted mid-way cannot freeze the display. */
+export const resetHoldFrame = () => encodeFrame(CMD_HOLD_FLUSH, [0xff]);
 
 const s16 = (n: number) => [(n >> 8) & 0xff, n & 0xff];
 
@@ -88,7 +90,7 @@ export interface GlassesMetrics {
 const line = (y: number, font: number, text: string) =>
   textFrame(20, y, GLASSES_ROTATION, font, WHITE, text);
 
-/** All frames for one full screen, drawn atomically between hold and flush. */
+/** All frames for one full screen: reset leftovers, then draw atomically between hold and flush. */
 export function buildGlassesScreen(metrics: GlassesMetrics | null): Uint8Array[] {
   const body: Uint8Array[] = [];
   if (!metrics) {
@@ -108,5 +110,5 @@ export function buildGlassesScreen(metrics: GlassesMetrics | null): Uint8Array[]
       );
     }
   }
-  return [holdFrame(), clearFrame(), ...body, flushFrame()];
+  return [resetHoldFrame(), holdFrame(), clearFrame(), ...body, flushFrame()];
 }

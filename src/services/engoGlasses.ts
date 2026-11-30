@@ -8,7 +8,7 @@ import {
   chunkFrame,
 } from '../utils/activelook';
 import { base64ToBytes } from '../utils/heartRate';
-import { getBleManager } from './bleManager';
+import { getBleManager, startExclusiveScan } from './bleManager';
 
 /** Engo / ActiveLook smart glasses over Bluetooth LE. Needs a native build. */
 export const glassesSupported = true;
@@ -23,28 +23,30 @@ const FLOW_BUFFER_FULL = 0x02;
 
 const GLASSES_NAME = /^(a\.look|engo)/i;
 
-/** Scans for nearby Engo/ActiveLook glasses. Returns a function that stops the scan. */
+/**
+ * Scans for nearby Engo/ActiveLook glasses. Returns a function that stops the scan;
+ * `onEnded` fires if another scan (e.g. for a chest strap) takes over.
+ */
 export function scanGlasses(
   onFound: (device: HeartRateDevice) => void,
-  onError: (message: string) => void
+  onError: (message: string) => void,
+  onEnded: () => void
 ): () => void {
-  const ble = getBleManager();
   const seen = new Set<string>();
-  ble
-    .startDeviceScan(null, null, (error, device) => {
-      if (error) {
-        onError(error.message);
-        return;
-      }
-      const name = device?.name ?? device?.localName ?? null;
-      if (!device || !name || !GLASSES_NAME.test(name) || seen.has(device.id)) return;
+  return startExclusiveScan(
+    null,
+    (device) => {
+      const name = device.name ?? device.localName ?? null;
+      const isGlasses =
+        (name !== null && GLASSES_NAME.test(name)) ||
+        (device.serviceUUIDs ?? []).some((u) => u.toLowerCase() === ACTIVELOOK_SERVICE_UUID);
+      if (!isGlasses || seen.has(device.id)) return;
       seen.add(device.id);
-      onFound({ id: device.id, name: name.trim() });
-    })
-    .catch((err: unknown) => onError(err instanceof Error ? err.message : String(err)));
-  return () => {
-    ble.stopDeviceScan().catch(() => undefined);
-  };
+      onFound({ id: device.id, name: name?.trim() || 'Engo-glasögon' });
+    },
+    onError,
+    onEnded
+  );
 }
 
 export interface GlassesConnection {
@@ -60,6 +62,20 @@ export async function connectGlasses(
 ): Promise<GlassesConnection> {
   const ble = getBleManager();
   await ble.connectToDevice(deviceId, { timeout: CONNECT_TIMEOUT_MS });
+  try {
+    return await setUpConnection(deviceId, handlers);
+  } catch (err) {
+    // Never leave a half-open link: Android would refuse the next connect attempt.
+    ble.cancelDeviceConnection(deviceId).catch(() => undefined);
+    throw err;
+  }
+}
+
+async function setUpConnection(
+  deviceId: string,
+  handlers: { onDisconnected: () => void }
+): Promise<GlassesConnection> {
+  const ble = getBleManager();
   await ble.discoverAllServicesAndCharacteristicsForDevice(deviceId);
   let mtu = DEFAULT_MTU;
   try {
@@ -101,17 +117,24 @@ export async function connectGlasses(
     )
   );
 
+  // The link may have dropped before the disconnect listener existed; that event is gone.
+  if (!(await ble.isDeviceConnected(deviceId))) {
+    close();
+    throw new Error('Glasögonen kopplades från under anslutningen.');
+  }
+
+  // Waits for 0x01, but gives up after FLOW_WAIT_MS and assumes the buffer drained,
+  // so a missed notification costs one pause instead of throttling every later write.
   const waitForBuffer = () =>
     new Promise<void>((done) => {
-      const timer = setTimeout(() => {
-        resume = null;
-        done();
-      }, FLOW_WAIT_MS);
-      resume = () => {
+      const finish = () => {
         clearTimeout(timer);
-        resume = null;
+        if (resume === finish) resume = null;
+        bufferFull = false;
         done();
       };
+      const timer = setTimeout(finish, FLOW_WAIT_MS);
+      resume = finish;
     });
 
   return {
@@ -120,12 +143,23 @@ export async function connectGlasses(
         for (const chunk of chunkFrame(frame, mtu)) {
           if (closed) return;
           if (bufferFull) await waitForBuffer();
-          await ble.writeCharacteristicWithResponseForDevice(
-            deviceId,
-            ACTIVELOOK_SERVICE_UUID,
-            ACTIVELOOK_RX_UUID,
-            bytesToBase64(chunk)
-          );
+          try {
+            await ble.writeCharacteristicWithResponseForDevice(
+              deviceId,
+              ACTIVELOOK_SERVICE_UUID,
+              ACTIVELOOK_RX_UUID,
+              bytesToBase64(chunk)
+            );
+          } catch (err) {
+            // Treat a failed write as a lost link so the hook reconnects instead of
+            // showing "connected" while nothing reaches the glasses.
+            if (!closed) {
+              close();
+              ble.cancelDeviceConnection(deviceId).catch(() => undefined);
+              handlers.onDisconnected();
+            }
+            throw err;
+          }
         }
       }
     },
