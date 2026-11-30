@@ -147,7 +147,7 @@ under `Inställningar → RoburformaAI`. Mer behövs inte.
 ### Datalagring
 
 - **I telefonen**: Pass, inställningar och profil sparas alltid lokalt i appen först, så allt fungerar utan nät. RoburformaAI-nyckeln ligger i telefonens säkra nyckelförråd.
-- **Run4funs databas**: En kopia av pass och inställningar sparas i MariaDB-databasen `run4fun` på `db.andrix.se` via [Run4fun-API:et](#run4fun-api). RoburformaAI-nyckeln sparas aldrig där.
+- **Run4funs databas**: En kopia av pass och inställningar sparas i MariaDB-databasen `run4fun` på Run4funs egen server `run4fun.andrix.se` via [Run4fun-API:et](#run4fun-api). RoburformaAI-nyckeln sparas aldrig där.
 
 > Webbversionen (`npm run web`) kan inte nå RoburformaAI eftersom servern inte tillåter anrop från
 > andra webbadresser (CORS). Använd appen på telefonen.
