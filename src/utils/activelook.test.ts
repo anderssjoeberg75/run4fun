@@ -1,7 +1,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { base64ToBytes } from './heartRate';
 import {
   buildGlassesScreen,
+  bytesToBase64,
   chunkFrame,
   clearFrame,
   encodeFrame,
@@ -65,6 +67,14 @@ describe('textFrame', () => {
     const text = frame.slice(11, frame.length - 2);
     assert.deepEqual(Array.from(text), [0x4c, 0x3f, 0x70]);
     assert.ok(Array.from(text).every((b) => b < 0x80));
+  });
+});
+
+describe('bytesToBase64', () => {
+  it('encodes bytes the way react-native-ble-plx expects and round-trips', () => {
+    assert.equal(bytesToBase64(Uint8Array.from([0xff, 0x01, 0x00, 0x05, 0xaa])), '/wEABao=');
+    const bytes = textFrame(152, 128, 4, 2, 15, 'hello 4');
+    assert.deepEqual(Array.from(base64ToBytes(bytesToBase64(bytes))), Array.from(bytes));
   });
 });
 
