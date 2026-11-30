@@ -58,7 +58,7 @@ export function PlannedSessionsPanel({ state, selectedId, onSelect }: PanelProps
 
       {state.error && <Text style={styles.error}>{state.error}</Text>}
       {!state.error && !state.loading && today.length === 0 && (
-        <Text style={styles.empty}>Inget pass planerat i dag.</Text>
+        <Text style={styles.empty}>Inget löppass planerat i dag.</Text>
       )}
 
       {today.map((s) => {

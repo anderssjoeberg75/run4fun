@@ -29,6 +29,17 @@ describe('sessionsForToday', () => {
     assert.deepEqual(sessionsForToday(week, lateEvening).map((x) => x.id), ['today']);
   });
 
+  it('keeps only running sessions (road and trail), not cycling or walking', () => {
+    const now = new Date(2026, 10, 30, 8, 0);
+    const mixed = [
+      s('run', '2026-11-30'),
+      { ...s('trail', '2026-11-30'), activityType: 'trail' as const },
+      { ...s('cycle', '2026-11-30'), activityType: 'cycle' as const },
+      { ...s('walk', '2026-11-30'), activityType: 'walk' as const },
+    ];
+    assert.deepEqual(sessionsForToday(mixed, now).map((x) => x.id), ['run', 'trail']);
+  });
+
   it('is empty when nothing is planned today', () => {
     assert.deepEqual(sessionsForToday(week, new Date(2026, 11, 1, 9, 0)), []);
   });
