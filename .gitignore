@@ -49,3 +49,11 @@ graphify-out/
 coverage/
 .pre-commit-cache/
 dist-web/
+
+# AI-assistant instructions and design notes: kept locally, not part of the app
+CLAUDE.md
+AGENTS.md
+.agents/
+.claude/
+docs/superpowers/
+.idea/
