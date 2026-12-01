@@ -23,7 +23,20 @@ import {
   AUTO_PAUSE_AFTER_MS,
 } from '../utils/geo';
 import { getLatestHeartRate, summarizeHeartRate } from '../utils/heartRate';
-import { getLatestCadence, summarizeCadence } from '../utils/cadence';
+import {
+  addSteps,
+  getLatestCadence,
+  getStepCount,
+  recordCadence,
+  resetStepCount,
+  summarizeCadence,
+} from '../utils/cadence';
+import {
+  DEFAULT_STRIDE_LENGTH_M,
+  distanceFromSteps,
+  paceFromCadence,
+  strideLength,
+} from '../utils/stride';
 
 export type TrackingStatus = 'idle' | 'tracking' | 'paused';
 
@@ -32,7 +45,12 @@ export interface TrackerOptions {
   autoPause?: boolean;
   /** Body weight for the calorie estimate. */
   weightKg?: number;
+  /** Stride length in metres; treadmill distance is steps × stride. */
+  strideLengthM?: number;
 }
+
+/** Simulated runner: 3 steps per second (180 spm). */
+const SIM_STEPS_PER_SECOND = 3;
 
 export interface TrackerState {
   status: TrackingStatus;
@@ -42,6 +60,13 @@ export interface TrackerState {
   setActivityType: (type: ActivityType) => void;
   simulationMode: boolean;
   setSimulationMode: (enabled: boolean) => void;
+  /** Treadmill mode: no GPS, distance and pace come from steps × stride length. */
+  treadmill: boolean;
+  setTreadmill: (enabled: boolean) => void;
+  /** Steps counted so far in this workout. */
+  steps: number;
+  /** Stride length used for treadmill distance. */
+  strideLengthM: number;
   route: GeoPoint[];
   currentLocation: GeoPoint | null;
   elapsedSeconds: number;
@@ -83,11 +108,17 @@ if (SUPPORTS_BACKGROUND) {
   );
 }
 
-export function useLocationTracker({ autoPause = false, weightKg = 75 }: TrackerOptions = {}): TrackerState {
+export function useLocationTracker({
+  autoPause = false,
+  weightKg = 75,
+  strideLengthM = DEFAULT_STRIDE_LENGTH_M,
+}: TrackerOptions = {}): TrackerState {
   const [status, setStatus] = useState<TrackingStatus>('idle');
   const [autoPaused, setAutoPaused] = useState<boolean>(false);
   const [activityType, setActivityType] = useState<ActivityType>('run');
   const [simulationMode, setSimulationMode] = useState<boolean>(Platform.OS === 'web');
+  const [treadmill, setTreadmill] = useState<boolean>(false);
+  const [steps, setSteps] = useState<number>(0);
   const [route, setRoute] = useState<GeoPoint[]>([]);
   const [currentLocation, setCurrentLocation] = useState<GeoPoint | null>(null);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(0);
@@ -112,11 +143,13 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
   const lastMovingAtRef = useRef<number>(0);
   const lastFixRef = useRef<GeoPoint | null>(null);
   const weightKgRef = useRef<number>(weightKg);
+  const treadmillRef = useRef<boolean>(treadmill);
 
   useEffect(() => {
     autoPauseRef.current = autoPause;
     weightKgRef.current = weightKg;
-  }, [autoPause, weightKg]);
+    treadmillRef.current = treadmill;
+  }, [autoPause, weightKg, treadmill]);
 
   const currentActiveMs = useCallback(() => {
     const running = runningSinceRef.current;
@@ -132,8 +165,10 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
     setAutoPaused(true);
   }, []);
 
+  // Auto-pause relies on GPS movement, which a treadmill never has.
   const shouldAutoPause = () =>
     autoPauseRef.current &&
+    !treadmillRef.current &&
     !autoPausedRef.current &&
     runningSinceRef.current !== null &&
     Date.now() - lastMovingAtRef.current > AUTO_PAUSE_AFTER_MS;
@@ -141,6 +176,7 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
   const tick = useCallback(() => {
     if (shouldAutoPause()) enterAutoPause();
     setElapsedSeconds(Math.floor(currentActiveMs() / 1000));
+    setSteps(getStepCount());
   }, [currentActiveMs, enterAutoPause]);
 
   const resetAutoPause = () => {
@@ -188,6 +224,7 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
 
   // Grab initial position once for map centering when not simulating
   useEffect(() => {
+    if (treadmill) return;
     if (simulationMode) {
       const timer = setTimeout(() => {
         setCurrentLocation((prev) => prev ?? generateSimulatedPoint(0, Date.now()));
@@ -220,7 +257,7 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
     return () => {
       cancelled = true;
     };
-  }, [simulationMode]);
+  }, [simulationMode, treadmill]);
 
   const appendPoints = useCallback(
     (raw: GeoPoint[]) => {
@@ -324,8 +361,17 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
       const baseTime = startedAtRef.current ?? Date.now();
       simTimerRef.current = setInterval(() => {
         simStepRef.current += 1;
-        appendPoints([generateSimulatedPoint(simStepRef.current, baseTime)]);
+        addSteps(SIM_STEPS_PER_SECOND);
+        recordCadence(SIM_STEPS_PER_SECOND * 60);
+        if (!treadmill) appendPoints([generateSimulatedPoint(simStepRef.current, baseTime)]);
       }, 1000);
+      return true;
+    }
+
+    // Treadmill: only the clock runs; distance comes from the pedometer.
+    if (treadmill) {
+      setPermissionError(null);
+      startClock();
       return true;
     }
 
@@ -355,7 +401,7 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
       (loc) => appendPoints([toGeoPoint(loc)])
     );
     return true;
-  }, [appendPoints, simulationMode, startBackgroundUpdates, stopWatchers, tick]);
+  }, [appendPoints, simulationMode, startBackgroundUpdates, stopWatchers, tick, treadmill]);
 
   const start = useCallback(async () => {
     const now = Date.now();
@@ -365,11 +411,13 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
     runningSinceRef.current = null;
     newSegmentRef.current = false;
     resetAutoPause();
+    resetStepCount();
+    setSteps(0);
     setRoute([]);
     setElapsedSeconds(0);
     setStatus('tracking');
 
-    if (simulationMode) {
+    if (simulationMode && !treadmill) {
       const startPt = generateSimulatedPoint(0, now);
       setRoute([startPt]);
       setCurrentLocation(startPt);
@@ -378,7 +426,7 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
     if (!(await beginRecordingStreams())) {
       setStatus('idle');
     }
-  }, [beginRecordingStreams, simulationMode]);
+  }, [beginRecordingStreams, simulationMode, treadmill]);
 
   const pause = useCallback(() => {
     stopWatchers();
@@ -408,6 +456,8 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
     setStatus('idle');
     setRoute([]);
     setElapsedSeconds(0);
+    resetStepCount();
+    setSteps(0);
   }, [stopWatchers]);
 
   const stopAndBuildWorkout = useCallback((): Workout | null => {
@@ -421,7 +471,10 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
       return null;
     }
 
-    const totalDistance = calculateTotalDistance(route);
+    const totalSteps = getStepCount();
+    const totalDistance = treadmill
+      ? distanceFromSteps(totalSteps, strideLengthM)
+      : calculateTotalDistance(route);
     const label = ACTIVITY_META[activityType].label;
     const hour = new Date(startedAt).getHours();
     const timeOfDay =
@@ -429,7 +482,7 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
 
     const workout: Workout = {
       id: `w_${startedAt}_${Math.random().toString(36).slice(2, 7)}`,
-      title: `${timeOfDay}${label.toLowerCase()}`,
+      title: `${timeOfDay}${label.toLowerCase()}${treadmill ? ' på löpband' : ''}`,
       activityType,
       startedAt: new Date(startedAt).toISOString(),
       endedAt: new Date(endedAt).toISOString(),
@@ -441,19 +494,34 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
       elevationGainMeters: calculateElevationGain(route),
       ...summarizeHeartRate(route),
       ...summarizeCadence(route),
+      ...(treadmill && totalSteps > 0 && durationSeconds > 0
+        ? { avgCadence: Math.round(totalSteps / (durationSeconds / 60)) }
+        : null),
+      ...(totalSteps > 0
+        ? {
+            totalSteps,
+            strideLengthM: treadmill ? strideLengthM : strideLength(totalDistance, totalSteps),
+          }
+        : null),
+      ...(treadmill ? { treadmill: true } : null),
       route,
       splits: calculateSplits(route),
     };
 
     discard();
     return workout;
-  }, [activityType, discard, route, stopWatchers]);
+  }, [activityType, discard, route, stopWatchers, strideLengthM, treadmill]);
 
   // Derived from the route (which never counts distance across a pause) instead of
   // being accumulated as a side effect inside a state updater.
-  const distanceMeters = useMemo(() => calculateTotalDistance(route), [route]);
+  const routeDistance = useMemo(() => calculateTotalDistance(route), [route]);
+  const distanceMeters = treadmill ? distanceFromSteps(steps, strideLengthM) : routeDistance;
   const avgPaceSecondsPerKm = calculatePaceSecondsPerKm(distanceMeters, elapsedSeconds);
-  const currentPaceSecondsPerKm = calculateRollingPace(route) ?? avgPaceSecondsPerKm;
+  // Re-evaluated on every clock tick; on the treadmill the live pace follows the cadence.
+  const currentPaceSecondsPerKm =
+    (treadmill
+      ? paceFromCadence(getLatestCadence(), strideLengthM)
+      : calculateRollingPace(route)) ?? avgPaceSecondsPerKm;
 
   return {
     status,
@@ -462,6 +530,10 @@ export function useLocationTracker({ autoPause = false, weightKg = 75 }: Tracker
     setActivityType,
     simulationMode,
     setSimulationMode,
+    treadmill,
+    setTreadmill,
+    steps,
+    strideLengthM,
     route,
     currentLocation,
     elapsedSeconds,

@@ -4,6 +4,7 @@ import {
   buildActivityPayload,
   extractSessionId,
   getStepProgress,
+  logWorkoutToRoburforma,
   normalizeRoburformaUrl,
   parsePlannedSessions,
   signInToRoburforma,
@@ -22,6 +23,42 @@ describe('normalizeRoburformaUrl', () => {
     assert.equal(normalizeRoburformaUrl('http://192.168.1.10:8000'), 'http://192.168.1.10:8000');
     assert.equal(normalizeRoburformaUrl('http://localhost:8000/'), 'http://localhost:8000');
     assert.equal(normalizeRoburformaUrl('ftp://x'), null);
+  });
+
+  it('only treats real private addresses as local, not look-alike host names', () => {
+    assert.equal(normalizeRoburformaUrl('http://10.evil.example.com'), null);
+    assert.equal(normalizeRoburformaUrl('http://192.168.1.1.nip.io'), null);
+    assert.equal(normalizeRoburformaUrl('http://172.32.0.1'), null);
+    assert.equal(normalizeRoburformaUrl('http://172.20.0.5:8000'), 'http://172.20.0.5:8000');
+    assert.equal(normalizeRoburformaUrl('http://127.0.0.2:8000'), 'http://127.0.0.2:8000');
+    assert.equal(normalizeRoburformaUrl('http://[::1]:8000'), 'http://[::1]:8000');
+  });
+
+  it('refuses metadata, link-local and unspecified addresses for every scheme', () => {
+    for (const bad of [
+      'https://169.254.169.254/latest/meta-data/',
+      'http://169.254.169.254',
+      'https://metadata.google.internal',
+      'https://0.0.0.0',
+      'https://[fe80::1]',
+      'https://[::ffff:169.254.169.254]',
+      'https://[::]',
+      'https://224.0.0.1',
+      // Decimal and hex forms are normalised by URL before the check.
+      'https://2852039166',
+      'https://0xa9fea9fe',
+    ]) {
+      assert.equal(normalizeRoburformaUrl(bad), null, bad);
+    }
+  });
+
+  it('refuses URLs with embedded credentials', () => {
+    assert.equal(normalizeRoburformaUrl('https://user:pass@app.roburformaai.app'), null);
+    assert.equal(normalizeRoburformaUrl('https://user@app.roburformaai.app'), null);
+  });
+
+  it('still accepts an https server on the local network', () => {
+    assert.equal(normalizeRoburformaUrl('https://192.168.1.20'), 'https://192.168.1.20');
   });
 });
 
@@ -204,5 +241,65 @@ describe('buildActivityPayload', () => {
     assert.equal(payload.distance_km, 6.54);
     assert.equal(payload.calories, 481);
     assert.match(payload.notes ?? '', /Run4fun/);
+    assert.equal(payload.source, 'Run4fun');
+  });
+});
+
+describe('logWorkoutToRoburforma', () => {
+  const realFetch = globalThis.fetch;
+  const workout = {
+    id: 'w1',
+    title: 'Morgonlöpning',
+    activityType: 'run',
+    startedAt: new Date(2026, 11, 1, 7, 5).toISOString(),
+    durationSeconds: 1800,
+    distanceMeters: 5000,
+    caloriesEstimate: 400,
+  } as Workout;
+  const config = { baseUrl: '', apiKey: 'hck_test' };
+
+  function mockFetch(statuses: number[]) {
+    const bodies: Record<string, unknown>[] = [];
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return new Response('{}', { status: statuses.shift() ?? 500 });
+    }) as typeof fetch;
+    return bodies;
+  }
+
+  it('sends Run4fun as the source so RoburformaAI does not show external_api', async () => {
+    const bodies = mockFetch([201]);
+    try {
+      const res = await logWorkoutToRoburforma(config, workout);
+      assert.equal(res.success, true);
+      assert.equal(bodies.length, 1);
+      assert.equal(bodies[0].source, 'Run4fun');
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it('logs the workout without the source field if the server rejects it', async () => {
+    const bodies = mockFetch([422, 201]);
+    try {
+      const res = await logWorkoutToRoburforma(config, workout);
+      assert.equal(res.success, true);
+      assert.equal(bodies.length, 2);
+      assert.equal('source' in bodies[1], false);
+      assert.equal(bodies[1].distance_km, 5);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it('does not retry on other errors', async () => {
+    const bodies = mockFetch([500]);
+    try {
+      const res = await logWorkoutToRoburforma(config, workout);
+      assert.equal(res.success, false);
+      assert.equal(bodies.length, 1);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 });

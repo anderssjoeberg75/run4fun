@@ -1,6 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Pedometer } from 'expo-sensors';
-import { calculateCadence, pruneStepSamples, recordCadence, StepSample } from '../utils/cadence';
+import {
+  addSteps,
+  calculateCadence,
+  pruneStepSamples,
+  recordCadence,
+  StepSample,
+} from '../utils/cadence';
 
 /** Recalculate even without new steps, so the value clears when the runner stops. */
 const REFRESH_MS = 2_000;
@@ -16,7 +22,8 @@ const IDLE: CadenceState = { available: true, spm: null };
 
 /**
  * Measures steps per minute with the phone's step counter while `active` (a running
- * foot-based workout). The step counter only delivers updates while the app is open.
+ * foot-based workout), and adds the steps to the workout's step count (`getStepCount`).
+ * The step counter only delivers updates while the app is open.
  */
 export function useCadence(active: boolean): CadenceState {
   const [state, setState] = useState<CadenceState>(IDLE);
@@ -47,7 +54,12 @@ export function useCadence(active: boolean): CadenceState {
       }
       // Steps are counted from the moment of subscribing.
       samples = [{ at: Date.now(), steps: 0 }];
+      let lastSteps = 0;
       subscription = Pedometer.watchStepCount(({ steps }) => {
+        // `steps` is cumulative since subscribing, so steps taken while the app was in the
+        // background arrive with the next update and are still counted.
+        addSteps(steps - lastSteps);
+        lastSteps = Math.max(lastSteps, steps);
         samples.push({ at: Date.now(), steps });
         update();
       });

@@ -62,3 +62,19 @@ export function summarizeCadence(route: GeoPoint[]): { avgCadence: number } | nu
   return count === 0 ? null : { avgCadence: Math.round(sum / count) };
 }
 
+
+// Steps counted during the current workout, shared with the tracker (treadmill distance,
+// total steps on the saved workout). Only steps taken while recording are added.
+let stepCount = 0;
+
+export function resetStepCount(): void {
+  stepCount = 0;
+}
+
+export function addSteps(steps: number): void {
+  if (Number.isFinite(steps) && steps > 0) stepCount += steps;
+}
+
+export function getStepCount(): number {
+  return stepCount;
+}

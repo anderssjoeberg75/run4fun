@@ -5,7 +5,8 @@
  *   node e2e/smoke.e2e.js dist-web
  *
  * Covers: tracking with the GPS simulator, surviving tab switches, pause,
- * settings (units + theme), saving, history and editing a workout.
+ * settings (units + theme), saving, history, editing a workout and a treadmill run
+ * (distance from steps × stride length).
  */
 const http = require('node:http');
 const fs = require('node:fs');
@@ -88,6 +89,32 @@ function serve() {
     await page.waitForTimeout(500);
     assert.ok(await page.getByText('E2E-runda').first().isVisible());
     step('edit workout title');
+
+    await page.getByRole('button', { name: 'Stäng' }).click();
+    await text('Spåra').click();
+    await page.getByRole('radio', { name: 'Löpband' }).click();
+    await text('Starta Löpning').click();
+    await page.waitForTimeout(5000);
+    const stepsText = await page.locator('text=/^[\\d\\s]+ steg$/').first().textContent();
+    assert.ok(parseInt(stepsText, 10) > 0, `treadmill should count steps, got "${stepsText}"`);
+    assert.notEqual(await page.getByText('DISTANS (MI)').locator('xpath=..').textContent(), 'DISTANS (MI)0.00');
+    step('treadmill counts steps and distance without GPS');
+
+    await text('Avsluta').click();
+    await page.waitForTimeout(1000);
+    await text('Historik').click();
+    assert.ok(await text('2 sparade pass').isVisible());
+    await page.getByRole('button', { name: /löpband/i }).first().click();
+    assert.ok(await text('Steg').isVisible(), 'step count tile');
+    assert.ok(await text('Steglängd').isVisible(), 'stride length tile');
+    assert.ok(await page.getByText(/distansen är beräknad från steg/).isVisible());
+    await page.getByRole('button', { name: 'Redigera pass' }).click();
+    await page.getByLabel('Distans i mi').fill('3,1');
+    await text('Spara').click();
+    await page.waitForTimeout(500);
+    assert.ok(await text('3.10 mi').isVisible(), 'corrected distance');
+    assert.ok(await page.getByText(/rättad i efterhand/).isVisible());
+    step('treadmill workout: steps, stride and corrected distance');
 
     assert.deepEqual(errors, [], `page errors: ${errors.join('\n')}`);
     console.log('E2E smoke test passed');

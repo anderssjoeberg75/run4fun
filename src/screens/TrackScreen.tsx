@@ -132,14 +132,68 @@ export function TrackScreen({
           </View>
         )}
 
-        <RouteMap
-          route={tracker.route}
-          currentLocation={tracker.currentLocation}
-          followUser={tracker.status === 'tracking'}
-          strokeColor={activeMeta.color}
-          // Shorter with a chest strap so the extra pulse row still fits without scrolling.
-          height={heartRateDevice ? 220 : 250}
-        />
+        {tracker.activityType !== 'cycle' && (
+          <View style={styles.modeRow} accessibilityRole="radiogroup">
+            {([
+              { treadmill: false, label: 'Utomhus', icon: 'navigate-outline' },
+              { treadmill: true, label: 'Löpband', icon: 'footsteps-outline' },
+            ] as const).map((mode) => {
+              const selected = tracker.treadmill === mode.treadmill;
+              const locked = tracker.status !== 'idle';
+              return (
+                <Pressable
+                  key={mode.label}
+                  style={[styles.modeBtn, selected && styles.modeBtnSelected]}
+                  onPress={() => tracker.setTreadmill(mode.treadmill)}
+                  disabled={locked}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected, disabled: locked }}
+                  accessibilityLabel={mode.label}
+                >
+                  <Ionicons
+                    name={mode.icon}
+                    size={16}
+                    color={selected ? colors.primaryInk : colors.textMuted}
+                  />
+                  <Text style={[styles.modeText, selected && styles.modeTextSelected]}>
+                    {mode.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        )}
+
+        {tracker.treadmill ? (
+          <View
+            style={styles.treadmillCard}
+            accessible
+            accessibilityLabel={`Löpband. ${tracker.steps} steg, steglängd ${Math.round(tracker.strideLengthM * 100)} centimeter.`}
+          >
+            <Ionicons name="footsteps" size={28} color={activeMeta.color} />
+            <View style={styles.flex1}>
+              <Text style={styles.treadmillSteps}>{tracker.steps.toLocaleString('sv-SE')} steg</Text>
+              <Text style={styles.treadmillHint}>
+                Distans = steg × steglängd ({Math.round(tracker.strideLengthM * 100)} cm). Ändra
+                steglängden under Profil, eller rätta distansen i passet efteråt.
+              </Text>
+              {!cadence.available && !tracker.simulationMode && (
+                <Text style={styles.treadmillWarning}>
+                  Stegräknaren är inte tillgänglig – tillåt Fysisk aktivitet för Run4fun.
+                </Text>
+              )}
+            </View>
+          </View>
+        ) : (
+          <RouteMap
+            route={tracker.route}
+            currentLocation={tracker.currentLocation}
+            followUser={tracker.status === 'tracking'}
+            strokeColor={activeMeta.color}
+            // Shorter with a chest strap so the extra pulse row still fits without scrolling.
+            height={heartRateDevice ? 220 : 250}
+          />
+        )}
 
         {/* Big Runkeeper-style HUD */}
         <View
@@ -340,6 +394,63 @@ const createStyles = (colors: Palette) =>
     color: colors.warning,
     fontSize: 12,
     flex: 1,
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  modeBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  modeBtnSelected: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  modeText: {
+    color: colors.textMuted,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  modeTextSelected: {
+    color: colors.primaryInk,
+  },
+  treadmillCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    backgroundColor: colors.surface,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 18,
+  },
+  flex1: {
+    flex: 1,
+  },
+  treadmillSteps: {
+    color: colors.text,
+    fontSize: 24,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  treadmillHint: {
+    color: colors.textMuted,
+    fontSize: 12,
+    marginTop: 4,
+  },
+  treadmillWarning: {
+    color: colors.warning,
+    fontSize: 12,
+    marginTop: 6,
   },
   hudCard: {
     backgroundColor: colors.surface,
