@@ -311,6 +311,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   restingHeartRate: null,
   roburformaHeartRate: null,
   roburformaBody: null,
+  manualStrideLengthM: null,
 };
 
 export async function loadSettings(): Promise<AppSettings> {

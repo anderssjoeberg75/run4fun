@@ -9,7 +9,8 @@ import { SettingsProvider, useSettings, useTheme } from './src/context/SettingsC
 import { loadRoburformaAccount, localWorkoutRepository } from './src/storage/workoutRepository';
 import { logWorkoutToRoburforma } from './src/services/roburforma';
 import { syncRoburformaProfile } from './src/services/roburformaProfileSync';
-import { estimateCalories } from './src/utils/geo';
+import { calculatePaceSecondsPerKm, calculateSpeedKmh, estimateCalories } from './src/utils/geo';
+import { effectiveStrideLength, strideLength } from './src/utils/stride';
 import { TrackScreen } from './src/screens/TrackScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
 import { StatsScreen } from './src/screens/StatsScreen';
@@ -77,8 +78,17 @@ function AppContent() {
   // False until stored workouts are read; the server sync must not see the empty start list.
   const [workoutsLoaded, setWorkoutsLoaded] = useState(false);
   const [selectedWorkout, setSelectedWorkout] = useState<Workout | null>(null);
+  // Treadmill distance = steps × this stride: the runner's own value, else calibrated from runs.
+  const stride = useMemo(
+    () => effectiveStrideLength(settings.manualStrideLengthM, workouts),
+    [settings.manualStrideLengthM, workouts]
+  );
   // Owned by App (not TrackScreen) so an active workout survives switching tabs.
-  const tracker = useLocationTracker({ autoPause: settings.autoPause, weightKg: settings.weightKg });
+  const tracker = useLocationTracker({
+    autoPause: settings.autoPause,
+    weightKg: settings.weightKg,
+    strideLengthM: stride.strideLengthM,
+  });
   useWorkoutFeedback(tracker, settings);
   // Owned here so the chest strap stays connected across tab switches.
   const heartRate = useHeartRateMonitor(settings.heartRateDevice);
@@ -179,13 +189,25 @@ function AppContent() {
 
   const handleUpdateWorkout = useCallback(
     async (workout: Workout, edits: WorkoutEdits) => {
-      const changes: Partial<Workout> = { ...edits };
-      if (edits.activityType !== workout.activityType) {
+      const { distanceMeters, ...rest } = edits;
+      const changes: Partial<Workout> = { ...rest };
+      const distanceChanged =
+        typeof distanceMeters === 'number' && Math.round(distanceMeters) !== Math.round(workout.distanceMeters);
+      const distance = distanceChanged ? distanceMeters : workout.distanceMeters;
+      if (distanceChanged) {
+        // E.g. the treadmill display showed a different distance: it also calibrates the stride.
+        changes.distanceMeters = distance;
+        changes.distanceCorrected = true;
+        changes.avgPaceSecondsPerKm = calculatePaceSecondsPerKm(distance, workout.durationSeconds);
+        changes.avgSpeedKmh = calculateSpeedKmh(distance, workout.durationSeconds);
+        if (workout.totalSteps) changes.strideLengthM = strideLength(distance, workout.totalSteps);
+      }
+      if (distanceChanged || edits.activityType !== workout.activityType) {
         changes.caloriesEstimate = estimateCalories(
           edits.activityType,
           workout.durationSeconds,
           settings.weightKg,
-          workout.distanceMeters
+          distance
         );
       }
       const updated = await localWorkoutRepository.patch(workout.id, changes);
@@ -224,7 +246,7 @@ function AppContent() {
             />
           )}
           {activeTab === 'stats' && <StatsScreen workouts={workouts} />}
-          {activeTab === 'profile' && <ProfileScreen />}
+          {activeTab === 'profile' && <ProfileScreen workouts={workouts} />}
           {activeTab === 'settings' && (
             <SettingsScreen
               workouts={workouts}

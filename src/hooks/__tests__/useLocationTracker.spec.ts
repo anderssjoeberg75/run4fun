@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { act, renderHook } from '@testing-library/react-native';
 import * as Location from 'expo-location';
 import { useLocationTracker } from '../useLocationTracker';
+import { addSteps, recordCadence } from '../../utils/cadence';
 
 type FixCallback = (loc: Location.LocationObject) => void;
 let emitFix: FixCallback | null = null;
@@ -156,5 +157,67 @@ describe('useLocationTracker', () => {
     });
     expect(workout).toBeNull();
     expect(result.current.status).toBe('idle');
+  });
+
+  it('on the treadmill counts distance from steps × stride, without GPS or auto-pause', async () => {
+    const { result } = await renderHook(() =>
+      useLocationTracker({ autoPause: true, strideLengthM: 1.2 })
+    );
+    await act(() => result.current.setSimulationMode(false));
+    await act(() => result.current.setTreadmill(true));
+    const watch = Location.watchPositionAsync as jest.Mock;
+    watch.mockClear();
+    await act(async () => {
+      await result.current.start();
+    });
+    expect(watch).not.toHaveBeenCalled();
+
+    // 60 s at 170 spm, delivered by the pedometer about once a second
+    for (let i = 0; i < 60; i++) {
+      addSteps(170 / 60);
+      recordCadence(170);
+      await advance(1_000);
+    }
+    expect(result.current.autoPaused).toBe(false);
+    expect(result.current.elapsedSeconds).toBe(60);
+    expect(result.current.steps).toBeCloseTo(170);
+    expect(result.current.distanceMeters).toBeCloseTo(204);
+    // 170 spm × 1.2 m = 3.4 m/s → 294 s/km
+    expect(result.current.currentPaceSecondsPerKm).toBe(294);
+
+    let workout: ReturnType<typeof result.current.stopAndBuildWorkout> = null;
+    await act(() => {
+      workout = result.current.stopAndBuildWorkout();
+    });
+    expect(workout!.treadmill).toBe(true);
+    expect(workout!.route).toHaveLength(0);
+    expect(workout!.distanceMeters).toBeCloseTo(204);
+    expect(workout!.totalSteps).toBeCloseTo(170);
+    expect(workout!.strideLengthM).toBe(1.2);
+    expect(workout!.avgCadence).toBe(170);
+    expect(workout!.title).toMatch(/löpband/);
+    expect(result.current.steps).toBe(0);
+  });
+
+  it('saves total steps and the measured stride length on an outdoor run', async () => {
+    const { result } = await renderHook(() => useLocationTracker());
+    await act(() => result.current.setSimulationMode(true));
+    await act(async () => {
+      await result.current.start();
+    });
+    await advance(30_000);
+    let workout: ReturnType<typeof result.current.stopAndBuildWorkout> = null;
+    await act(() => {
+      workout = result.current.stopAndBuildWorkout();
+    });
+    // The simulator runs at 3 steps per second
+    expect(workout!.totalSteps).toBe(90);
+    expect(workout!.treadmill).toBeUndefined();
+    const expected = workout!.distanceMeters / 90;
+    if (expected >= 0.4 && expected <= 2.5) {
+      expect(workout!.strideLengthM).toBeCloseTo(expected, 2);
+    } else {
+      expect(workout!.strideLengthM).toBeNull();
+    }
   });
 });

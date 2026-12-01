@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { RoburformaAccount } from '../types/workout';
+import { RoburformaAccount, Workout } from '../types/workout';
 import { Palette } from '../theme';
 import { useSettings, useTheme } from '../context/SettingsContext';
 import { NumberRow } from '../components/NumberRow';
@@ -9,6 +9,7 @@ import { loadRoburformaAccount } from '../storage/workoutRepository';
 import { syncRoburformaProfile } from '../services/roburformaProfileSync';
 import { effectiveHeartRateProfile } from '../utils/heartRateZones';
 import { METERS_PER_UNIT } from '../utils/units';
+import { calibrateStrideLength, MAX_STRIDE_LENGTH_M, MIN_STRIDE_LENGTH_M } from '../utils/stride';
 
 const ZONE_NAMES = ['Återhämtning', 'Lugn distans', 'Aerob', 'Tröskel', 'Max'];
 
@@ -18,7 +19,7 @@ const MAX_SOURCE_TEXT: Record<string, string> = {
   formula: 'uppskattad från ålder',
 };
 
-export function ProfileScreen() {
+export function ProfileScreen({ workouts }: { workouts: Workout[] }) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
   const { settings, updateSettings } = useSettings();
@@ -74,6 +75,16 @@ export function ProfileScreen() {
       : hr.maxSource === 'formula'
         ? `Uppskattad till ${hr.maxHr} från din ålder`
         : undefined;
+  const calibrated = useMemo(() => calibrateStrideLength(workouts), [workouts]);
+  const manualStride = settings.manualStrideLengthM;
+  const strideHelper =
+    manualStride !== null
+      ? calibrated
+        ? `Ditt eget värde används. Uppmätt: ${Math.round(calibrated.strideLengthM * 100)} cm – töm fältet för att använda det.`
+        : 'Ditt eget värde används. Töm fältet för att räkna fram den från dina löppass.'
+      : calibrated
+        ? `Uppmätt från ${calibrated.runs} löppass (distans / steg).`
+        : 'Räknas fram automatiskt efter ett löppass utomhus med GPS. 100 cm används tills dess.';
   const goalInUnit =
     Math.round((settings.weeklyGoalKm * 1000 * 10) / METERS_PER_UNIT[settings.units]) / 10;
 
@@ -123,6 +134,29 @@ export function ProfileScreen() {
           onCommit={(v) =>
             updateSettings({ weeklyGoalKm: (v * METERS_PER_UNIT[settings.units]) / 1000 })
           }
+        />
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Steglängd</Text>
+        <Text style={styles.helper}>
+          Används på löpband, där distansen räknas som antal steg × steglängd.
+        </Text>
+        <NumberRow
+          label="Steglängd"
+          helper={strideHelper}
+          suffix="cm"
+          value={
+            manualStride !== null
+              ? Math.round(manualStride * 100)
+              : calibrated
+                ? Math.round(calibrated.strideLengthM * 100)
+                : null
+          }
+          min={MIN_STRIDE_LENGTH_M * 100}
+          max={MAX_STRIDE_LENGTH_M * 100}
+          onCommit={(v) => updateSettings({ manualStrideLengthM: Math.round(v) / 100 })}
+          onClear={() => updateSettings({ manualStrideLengthM: null })}
         />
       </View>
 

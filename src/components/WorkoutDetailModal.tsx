@@ -24,7 +24,10 @@ import {
 } from '../utils/units';
 import { RouteMap } from './RouteMap';
 
-export type WorkoutEdits = Pick<Workout, 'title' | 'activityType' | 'notes'>;
+export type WorkoutEdits = Pick<Workout, 'title' | 'activityType' | 'notes'> & {
+  /** Corrected distance; only offered for workouts without a GPS route (treadmill). */
+  distanceMeters?: number;
+};
 
 interface WorkoutDetailModalProps {
   workout: Workout | null;
@@ -47,6 +50,7 @@ export function WorkoutDetailModal({
   const [syncing, setSyncing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<WorkoutEdits>({ title: '', activityType: 'run', notes: '' });
+  const [distanceDraft, setDistanceDraft] = useState('');
 
   const splits = useMemo(() => {
     if (!workout) return [];
@@ -64,9 +68,13 @@ export function WorkoutDetailModal({
     minute: '2-digit',
   });
   const unitName = units === 'km' ? 'Kilometertider' : 'Miletider';
+  const hasRoute = workout.route.length >= 2;
+  // Without GPS the distance is an estimate from steps, so it can be corrected by hand.
+  const distanceEditable = !hasRoute;
 
   const startEditing = () => {
     setDraft({ title: workout.title, activityType: workout.activityType, notes: workout.notes ?? '' });
+    setDistanceDraft(formatDistance(workout.distanceMeters, units));
     setEditing(true);
   };
 
@@ -76,7 +84,24 @@ export function WorkoutDetailModal({
       Alert.alert('Titel saknas', 'Ge passet en titel.');
       return;
     }
-    await onUpdate(workout, { ...draft, title, notes: draft.notes?.trim() || undefined });
+    let distanceMeters: number | undefined;
+    if (distanceEditable) {
+      const parsed = Number(distanceDraft.trim().replace(',', '.'));
+      if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 500) {
+        Alert.alert('Ogiltig distans', `Ange distansen i ${units}, t.ex. 5,2.`);
+        return;
+      }
+      // Only a real change counts as a correction, not the rounding in the text field.
+      if (distanceDraft.trim() !== formatDistance(workout.distanceMeters, units)) {
+        distanceMeters = parsed * METERS_PER_UNIT[units];
+      }
+    }
+    await onUpdate(workout, {
+      ...draft,
+      title,
+      notes: draft.notes?.trim() || undefined,
+      ...(distanceMeters !== undefined ? { distanceMeters } : null),
+    });
     setEditing(false);
   };
 
@@ -163,6 +188,24 @@ export function WorkoutDetailModal({
                 accessibilityLabel="Titel"
                 maxLength={80}
               />
+              {distanceEditable && (
+                <>
+                  <Text style={styles.inputLabel}>Distans ({units})</Text>
+                  <TextInput
+                    style={styles.input}
+                    value={distanceDraft}
+                    onChangeText={setDistanceDraft}
+                    keyboardType="decimal-pad"
+                    accessibilityLabel={`Distans i ${units}`}
+                    accessibilityHint="Rätta distansen, t.ex. från löpbandets display. Det kalibrerar även din steglängd."
+                  />
+                  {workout.totalSteps ? (
+                    <Text style={styles.inputHint}>
+                      Rätta mot löpbandets display – då kalibreras även din steglängd.
+                    </Text>
+                  ) : null}
+                </>
+              )}
               <Text style={styles.inputLabel}>Anteckningar</Text>
               <TextInput
                 style={[styles.input, styles.notesInput]}
@@ -191,11 +234,17 @@ export function WorkoutDetailModal({
             </View>
           )}
 
-          <RouteMap
-            route={workout.route}
-            strokeColor={meta.color}
-            height={230}
-          />
+          {hasRoute || !workout.treadmill ? (
+            <RouteMap route={workout.route} strokeColor={meta.color} height={230} />
+          ) : (
+            <View style={styles.treadmillBanner}>
+              <Ionicons name="footsteps" size={22} color={meta.color} />
+              <Text style={styles.treadmillText}>
+                Löpband – distansen är beräknad från steg × steglängd
+                {workout.distanceCorrected ? ' och rättad i efterhand' : ''}.
+              </Text>
+            </View>
+          )}
 
           <View style={styles.statsGrid}>
             <StatTile label="Distans" value={`${formatDistance(workout.distanceMeters, units)} ${units}`} />
@@ -218,6 +267,12 @@ export function WorkoutDetailModal({
             )}
             {typeof workout.avgCadence === 'number' && (
               <StatTile label="Stegfrekvens" value={`${workout.avgCadence} spm`} />
+            )}
+            {typeof workout.totalSteps === 'number' && workout.totalSteps > 0 && (
+              <StatTile label="Steg" value={workout.totalSteps.toLocaleString('sv-SE')} />
+            )}
+            {typeof workout.strideLengthM === 'number' && (
+              <StatTile label="Steglängd" value={`${Math.round(workout.strideLengthM * 100)} cm`} />
             )}
           </View>
 
@@ -271,14 +326,16 @@ export function WorkoutDetailModal({
               </Text>
             </Pressable>
 
-            <Pressable
-              style={[styles.actionBtn, styles.secondaryBtn]}
-              onPress={handleShareGpx}
-              accessibilityRole="button"
-            >
-              <Ionicons name="share-outline" size={18} color={colors.text} />
-              <Text style={styles.secondaryBtnText}>Exportera GPX</Text>
-            </Pressable>
+            {hasRoute && (
+              <Pressable
+                style={[styles.actionBtn, styles.secondaryBtn]}
+                onPress={handleShareGpx}
+                accessibilityRole="button"
+              >
+                <Ionicons name="share-outline" size={18} color={colors.text} />
+                <Text style={styles.secondaryBtnText}>Exportera GPX</Text>
+              </Pressable>
+            )}
 
             <Pressable
               style={[styles.actionBtn, styles.dangerBtn]}
@@ -464,6 +521,25 @@ const createStyles = (colors: Palette) =>
     color: colors.textMuted,
     fontSize: 12,
     fontWeight: '700',
+  },
+  inputHint: {
+    color: colors.textMuted,
+    fontSize: 12,
+  },
+  treadmillBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: 16,
+    padding: 14,
+  },
+  treadmillText: {
+    color: colors.textMuted,
+    fontSize: 13,
+    flex: 1,
   },
   input: {
     color: colors.text,

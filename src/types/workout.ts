@@ -41,6 +41,14 @@ export interface Workout {
   maxHeartRate?: number | null;
   /** Average steps per minute; absent when no cadence was recorded. */
   avgCadence?: number | null;
+  /** Steps counted by the phone's pedometer during the workout. */
+  totalSteps?: number | null;
+  /** Average stride length in metres (distance / steps). */
+  strideLengthM?: number | null;
+  /** Run on a treadmill: distance is steps × stride length instead of GPS. */
+  treadmill?: boolean;
+  /** The runner corrected the distance afterwards (e.g. from the treadmill display). */
+  distanceCorrected?: boolean;
   route: GeoPoint[];
   splits: KilometerSplit[];
   notes?: string;
@@ -100,6 +108,8 @@ export interface AppSettings {
   heartRateDevice: HeartRateDevice | null;
   /** Paired Engo/ActiveLook glasses, reconnected automatically. */
   glassesDevice: HeartRateDevice | null;
+  /** Stride length in metres entered by the runner; null uses the calibrated value. */
+  manualStrideLengthM: number | null;
 }
 
 export interface HeartRateDevice {

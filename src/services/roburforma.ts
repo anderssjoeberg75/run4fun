@@ -68,32 +68,85 @@ const ACTIVITY_TO_SPORT: Record<ActivityType, string> = {
 
 const FINISHED_STATUSES = new Set(['done', 'replaced', 'missed', 'skipped_illness']);
 
+/** Parses a dotted IPv4 address (as normalised by `URL`); null for anything else. */
+function parseIpv4(host: string): number[] | null {
+  const parts = host.split('.');
+  if (parts.length !== 4) return null;
+  const octets = parts.map((p) => (/^\d{1,3}$/.test(p) ? Number(p) : NaN));
+  return octets.every((o) => o >= 0 && o <= 255) ? octets : null;
+}
+
+/** Strips the brackets `URL` keeps around IPv6 hosts; null when the host is not IPv6. */
+function ipv6Host(host: string): string | null {
+  return host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1).toLowerCase() : null;
+}
+
+/** The IPv4 address embedded in an IPv4-mapped IPv6 host (`::ffff:a.b.c.d` / `::ffff:xxxx:xxxx`). */
+function mappedIpv4(v6: string): number[] | null {
+  const m = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(v6);
+  if (m) {
+    const hi = parseInt(m[1], 16);
+    const lo = parseInt(m[2], 16);
+    return [hi >> 8, hi & 255, lo >> 8, lo & 255];
+  }
+  const dotted = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v6);
+  return dotted ? parseIpv4(dotted[1]) : null;
+}
+
+function ipv4Octets(host: string): number[] | null {
+  const v6 = ipv6Host(host);
+  return v6 ? mappedIpv4(v6) : parseIpv4(host);
+}
+
+/** Loopback or private network address: the only hosts allowed over plain http. */
 function isLocalHost(host: string): boolean {
-  return (
-    host === 'localhost' ||
-    host === '127.0.0.1' ||
-    /^10\./.test(host) ||
-    /^192\.168\./.test(host) ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host)
-  );
+  if (host === 'localhost') return true;
+  const v4 = ipv4Octets(host);
+  if (v4) {
+    const [a, b] = v4;
+    return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+  }
+  const v6 = ipv6Host(host);
+  // Loopback and unique local addresses (fc00::/7).
+  return v6 !== null && (v6 === '::1' || /^f[cd][0-9a-f]{0,2}:/.test(v6));
+}
+
+/**
+ * Hosts that can never be a RoburformaAI server: cloud metadata endpoints, link-local,
+ * unspecified, multicast and broadcast addresses. Blocked for every scheme.
+ */
+function isForbiddenHost(host: string): boolean {
+  if (host === 'metadata.google.internal' || host === 'metadata') return true;
+  const v4 = ipv4Octets(host);
+  if (v4) {
+    const [a, b] = v4;
+    return a === 0 || (a === 169 && b === 254) || a >= 224;
+  }
+  const v6 = ipv6Host(host);
+  if (v6 === null) return false;
+  return v6 === '::' || /^fe[89ab][0-9a-f]?:/.test(v6) || /^ff[0-9a-f]{0,2}:/.test(v6);
 }
 
 /**
  * Returns a clean base URL, or null if it is unsafe/invalid. Plain http is only
- * allowed for local network addresses so the API key is never sent unencrypted.
+ * allowed for local network addresses so the API key is never sent unencrypted, and
+ * metadata/link-local addresses, embedded credentials and non-http schemes are refused.
  */
 export function normalizeRoburformaUrl(input: string): string | null {
   const trimmed = input.trim();
   if (!trimmed) return DEFAULT_ROBURFORMA_URL;
-  const withScheme = /^[a-z]+:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   let url: URL;
   try {
     url = new URL(withScheme);
   } catch {
     return null;
   }
-  if (url.protocol === 'http:' && !isLocalHost(url.hostname)) return null;
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  if (url.username || url.password) return null;
+  const host = url.hostname.toLowerCase();
+  if (!host || isForbiddenHost(host)) return null;
+  if (url.protocol === 'http:' && !isLocalHost(host)) return null;
   return `${url.protocol}//${url.host}${url.pathname}`.replace(/\/+$/, '');
 }
 
@@ -235,7 +288,12 @@ export interface RoburformaActivityPayload {
   distance_km?: number;
   calories?: number;
   notes?: string;
+  /** Shown as the activity's source in RoburformaAI instead of the generic "external_api". */
+  source?: string;
 }
+
+/** Source name RoburformaAI shows for workouts logged from this app. */
+export const ROBURFORMA_SOURCE = 'Run4fun';
 
 /** Maps a workout to RoburformaAI's ManualActivityRequest schema (local date/time). */
 export function buildActivityPayload(workout: Workout): RoburformaActivityPayload {
@@ -246,9 +304,16 @@ export function buildActivityPayload(workout: Workout): RoburformaActivityPayloa
     duration_minutes: Math.max(1, Math.round(workout.durationSeconds / 60)),
     activity_type: ACTIVITY_TO_SPORT[workout.activityType] ?? 'other',
     activity_name: (workout.title || 'Run4fun-pass').slice(0, 160),
-    notes: workout.plannedSessionId
-      ? `Loggat från Run4fun (planerat pass ${workout.plannedSessionId})`
-      : 'Loggat från Run4fun',
+    notes: [
+      workout.plannedSessionId
+        ? `Loggat från Run4fun (planerat pass ${workout.plannedSessionId})`
+        : 'Loggat från Run4fun',
+      workout.treadmill ? 'Löpband – distans beräknad från steg × steglängd' : null,
+      workout.totalSteps ? `${workout.totalSteps} steg` : null,
+    ]
+      .filter(Boolean)
+      .join('. '),
+    source: ROBURFORMA_SOURCE,
   };
   if (workout.distanceMeters > 0) {
     payload.distance_km = Math.round(workout.distanceMeters / 10) / 100;
@@ -492,10 +557,20 @@ export async function logWorkoutToRoburforma(
   config: RoburformaCredentials,
   workout: Workout
 ): Promise<RoburformaResult> {
-  const res = await request<unknown>(config, '/api/v1/external/activities', {
+  const payload = buildActivityPayload(workout);
+  let res = await request<unknown>(config, '/api/v1/external/activities', {
     method: 'POST',
-    body: buildActivityPayload(workout),
+    body: payload,
   });
+  // A server that does not know the `source` field yet may reject it as invalid; the
+  // workout matters more than its label, so log it again without the field.
+  if (!res.success && (res.status === 400 || res.status === 422)) {
+    const { source: _source, ...withoutSource } = payload;
+    res = await request<unknown>(config, '/api/v1/external/activities', {
+      method: 'POST',
+      body: withoutSource,
+    });
+  }
   return {
     success: res.success,
     status: res.status,
