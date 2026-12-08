@@ -16,6 +16,7 @@ import { useTheme } from '../context/SettingsContext';
 import {
   clearRoburformaAccount,
   loadRoburformaAccount,
+  loadRun4funSyncToken,
   saveRoburformaAccount,
   updateRoburformaAccount,
 } from '../storage/workoutRepository';
@@ -24,6 +25,7 @@ import {
   revokeRoburformaKey,
   signInToRoburforma,
 } from '../services/roburforma';
+import { revokeSessionToken } from '../services/run4funApi';
 
 /**
  * Sign in to RoburformaAI with e-mail and password. The password is only used to
@@ -97,7 +99,13 @@ export function RoburformaLoginCard() {
         style: 'destructive',
         onPress: async () => {
           const current = account;
-          const revoked = current ? await revokeRoburformaKey(current).catch(() => false) : true;
+          const [revoked, syncToken] = await Promise.all([
+            current ? revokeRoburformaKey(current).catch(() => false) : Promise.resolve(true),
+            loadRun4funSyncToken().catch(() => null),
+          ]);
+          if (syncToken) {
+            await revokeSessionToken(syncToken).catch(() => undefined);
+          }
           await clearRoburformaAccount();
           setAccount(null);
           if (!revoked) {

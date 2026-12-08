@@ -2,8 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppSettings, Workout } from '../types/workout';
-import { loadRoburformaAccount } from '../storage/workoutRepository';
-import { deleteWorkout, putSettings, putWorkout, run4funApiAvailable } from '../services/run4funApi';
+import {
+  clearRun4funSyncToken,
+  loadRoburformaAccount,
+  loadRun4funSyncToken,
+  saveRun4funSyncToken,
+} from '../storage/workoutRepository';
+import {
+  deleteWorkout,
+  exchangeSessionToken,
+  putSettings,
+  putWorkout,
+  run4funApiAvailable,
+} from '../services/run4funApi';
 import {
   diffWorkouts,
   enqueue,
@@ -69,6 +80,8 @@ export function useRun4funSync(
   const flushing = useRef(false);
   // Set when a flush is asked for while one is running, so new changes go out right after it.
   const flushAgain = useRef(false);
+  // Remembers if the server returned 404/405 for POST /v1/session during this app run.
+  const sessionExchangeUnsupported = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -96,7 +109,6 @@ export function useRun4funSync(
     try {
       const account = await loadRoburformaAccount();
       if (!account) return; // signed out: keep everything queued
-      const key = account.apiKey;
       // The queue and the synced map belong to one RoburformaAI account. Signed in as someone
       // else: start over for that account and never send the old account's deletes there.
       const syncedFor = await AsyncStorage.getItem(KEYS.account).catch(() => null);
@@ -104,38 +116,115 @@ export function useRun4funSync(
         synced.current = {};
         rejected.current = {};
         settingsSig.current = null;
+        sessionExchangeUnsupported.current = false;
+        await clearRun4funSyncToken().catch(() => undefined);
         queue.current = queueForNewAccount(workoutsRef.current);
         await AsyncStorage.setItem(KEYS.account, account.email).catch(() => undefined);
         await persist();
       }
-      const result = await flushQueue(queue.current, async (job) => {
-        if (isStaleDelete(job, workoutsRef.current)) return 'ok';
-        if (job.kind === 'settings') {
-          const current = settingsRef.current;
-          const res = await putSettings(key, current);
-          if (res === 'ok') settingsSig.current = JSON.stringify(current);
-          return res;
+
+      // Prefer a dedicated Run4fun session token (POST /v1/session) over sending the
+      // RoburformaAI key on every request; fall back gracefully if the server lacks /v1/session.
+      const resolveToken = async (
+        forceExchange = false
+      ): Promise<{ token: string; isSessionToken: boolean } | null> => {
+        if (!forceExchange) {
+          const cached = await loadRun4funSyncToken().catch(() => null);
+          if (cached) return { token: cached, isSessionToken: true };
         }
-        if (job.kind === 'deleteWorkout') {
-          const res = await deleteWorkout(key, job.id);
+        if (sessionExchangeUnsupported.current) {
+          return { token: account.apiKey, isSessionToken: false };
+        }
+        const exchanged = await exchangeSessionToken(account.apiKey);
+        if (exchanged.status === 'ok') {
+          await saveRun4funSyncToken(exchanged.token).catch(() => undefined);
+          return { token: exchanged.token, isSessionToken: true };
+        }
+        if (exchanged.status === 'unsupported') {
+          sessionExchangeUnsupported.current = true;
+          return { token: account.apiKey, isSessionToken: false };
+        }
+        return null; // unauthorized or retry: stop this flush and keep queue intact
+      };
+
+      const sendWithToken = async (authToken: string) =>
+        flushQueue(queue.current, async (job) => {
+          if (isStaleDelete(job, workoutsRef.current)) return 'ok';
+          if (job.kind === 'settings') {
+            const current = settingsRef.current;
+            const res = await putSettings(authToken, current);
+            if (res === 'ok') settingsSig.current = JSON.stringify(current);
+            return res;
+          }
+          if (job.kind === 'deleteWorkout') {
+            const res = await deleteWorkout(authToken, job.id);
+            if (res === 'ok') {
+              delete synced.current[job.id];
+              delete rejected.current[job.id];
+            }
+            return res;
+          }
+          const workout = workoutsRef.current.find((w) => w.id === job.id);
+          if (!workout) return 'ok'; // removed meanwhile; its delete job follows
+          const res = await putWorkout(authToken, workout);
           if (res === 'ok') {
-            delete synced.current[job.id];
+            synced.current[job.id] = workoutSignature(workout);
             delete rejected.current[job.id];
+          } else if (res === 'rejected') {
+            rejected.current[job.id] = workoutSignature(workout);
           }
           return res;
-        }
-        const workout = workoutsRef.current.find((w) => w.id === job.id);
-        if (!workout) return 'ok'; // removed meanwhile; its delete job follows
-        const res = await putWorkout(key, workout);
-        if (res === 'ok') {
-          synced.current[job.id] = workoutSignature(workout);
-          delete rejected.current[job.id];
-        } else if (res === 'rejected') {
-          rejected.current[job.id] = workoutSignature(workout);
-        }
-        return res;
-      });
+        });
+
+      const resolved = await resolveToken(false);
+      if (!resolved) return;
+
+      let sawUnauthorized = false;
+      const runFlush = async (authToken: string) =>
+        flushQueue(queue.current, async (job) => {
+          if (isStaleDelete(job, workoutsRef.current)) return 'ok';
+          if (job.kind === 'settings') {
+            const current = settingsRef.current;
+            const res = await putSettings(authToken, current);
+            if (res === 'ok') settingsSig.current = JSON.stringify(current);
+            if (res === 'unauthorized') sawUnauthorized = true;
+            return res;
+          }
+          if (job.kind === 'deleteWorkout') {
+            const res = await deleteWorkout(authToken, job.id);
+            if (res === 'ok') {
+              delete synced.current[job.id];
+              delete rejected.current[job.id];
+            }
+            if (res === 'unauthorized') sawUnauthorized = true;
+            return res;
+          }
+          const workout = workoutsRef.current.find((w) => w.id === job.id);
+          if (!workout) return 'ok';
+          const res = await putWorkout(authToken, workout);
+          if (res === 'ok') {
+            synced.current[job.id] = workoutSignature(workout);
+            delete rejected.current[job.id];
+          } else if (res === 'rejected') {
+            rejected.current[job.id] = workoutSignature(workout);
+          } else if (res === 'unauthorized') {
+            sawUnauthorized = true;
+          }
+          return res;
+        });
+
+      let result = await runFlush(resolved.token);
       queue.current = result.remaining;
+
+      // If our cached Run4fun session token expired, exchange once and retry the remaining jobs.
+      if (sawUnauthorized && resolved.isSessionToken && queue.current.length > 0) {
+        await clearRun4funSyncToken().catch(() => undefined);
+        const refreshed = await resolveToken(true);
+        if (refreshed) {
+          result = await sendWithToken(refreshed.token);
+          queue.current = result.remaining;
+        }
+      }
       await persist();
       const rejectedCount = Object.keys(rejected.current).length;
       if (queue.current.length === 0) {

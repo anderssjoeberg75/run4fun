@@ -17,6 +17,7 @@ const KEYS = {
   ROBURFORMA_ACCOUNT: '@run4fun/roburforma_account_v1',
   // SecureStore keys may only contain alphanumerics, '.', '-' and '_'
   ROBURFORMA_KEY: 'run4fun.roburforma_api_key_v1',
+  RUN4FUN_SYNC_TOKEN: 'run4fun.sync_token_v1',
   // Left over from older versions (Strava/REST/webhooks); removed on logout/login.
   LEGACY: [
     '@run4fun/integration_config_v1',
@@ -274,6 +275,7 @@ export function saveRoburformaAccount(account: RoburformaAccount): Promise<void>
   return withWriteLock(async () => {
     const { apiKey, ...rest } = account;
     await writeSecret(KEYS.ROBURFORMA_KEY, apiKey);
+    await deleteSecret(KEYS.RUN4FUN_SYNC_TOKEN).catch(() => undefined);
     await AsyncStorage.setItem(KEYS.ROBURFORMA_ACCOUNT, JSON.stringify(rest));
     await removeLegacyIntegrationData();
   });
@@ -295,8 +297,22 @@ export function clearRoburformaAccount(): Promise<void> {
   return withWriteLock(async () => {
     await AsyncStorage.removeItem(KEYS.ROBURFORMA_ACCOUNT);
     await deleteSecret(KEYS.ROBURFORMA_KEY);
+    await deleteSecret(KEYS.RUN4FUN_SYNC_TOKEN).catch(() => undefined);
     await removeLegacyIntegrationData();
   });
+}
+
+/** Dedicated Run4fun API session token (exchanged once from the RoburformaAI key). */
+export function loadRun4funSyncToken(): Promise<string | null> {
+  return readSecret(KEYS.RUN4FUN_SYNC_TOKEN);
+}
+
+export function saveRun4funSyncToken(token: string): Promise<void> {
+  return writeSecret(KEYS.RUN4FUN_SYNC_TOKEN, token);
+}
+
+export function clearRun4funSyncToken(): Promise<void> {
+  return deleteSecret(KEYS.RUN4FUN_SYNC_TOKEN);
 }
 
 // ---------------------------------------------------------------------------
