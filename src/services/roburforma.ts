@@ -334,7 +334,7 @@ export interface RoburformaResult<T = undefined> {
 async function request<T>(
   config: RoburformaCredentials,
   path: string,
-  init: { method?: 'GET' | 'POST'; body?: unknown } = {}
+  init: { method?: 'GET' | 'POST' | 'DELETE'; body?: unknown; headers?: Record<string, string> } = {}
 ): Promise<RoburformaResult<T>> {
   const base = normalizeRoburformaUrl(config.baseUrl);
   if (!base) {
@@ -354,6 +354,7 @@ async function request<T>(
         Authorization: `Bearer ${apiKey}`,
         Accept: 'application/json',
         ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...(init.headers ?? {}),
       },
       body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
       signal: controller.signal,
@@ -408,6 +409,8 @@ export interface SignInResult {
   needsMfa?: boolean;
   baseUrl?: string;
   apiKey?: string;
+  keyId?: string;
+  keyName?: string;
   expiresAt?: string;
 }
 
@@ -480,14 +483,15 @@ export async function signInToRoburforma(input: SignInInput): Promise<SignInResu
       sessionId = extractSessionId(mfa.res.headers.get('set-cookie')) ?? sessionId;
     }
 
-    // 2. Create a personal key for this device. The cookie jar also carries the
-    //    session on native platforms; the Bearer header covers the case where it does not.
+    // 2. Create a personal key for this device with a unique name and 90-day lifetime.
+    //    The cookie jar also carries the session on native platforms; Bearer covers the rest.
+    const keyName = `Run4fun – ${new Date().toISOString().slice(0, 10)}`;
     const key = await post(
       '/api/v1/external/keys',
       {
-        name: 'Run4fun',
+        name: keyName,
         scopes: ['read', 'write'],
-        expires_in_days: 365,
+        expires_in_days: 90,
         current_password: input.password,
         mfa_code: input.mfaCode?.trim() || undefined,
       },
@@ -495,6 +499,9 @@ export async function signInToRoburforma(input: SignInInput): Promise<SignInResu
     );
     const keyBody = asRecord(key.data);
     const apiKey = typeof keyBody?.api_key === 'string' ? keyBody.api_key : null;
+    const rawKeyId = keyBody?.id ?? keyBody?.key_id ?? keyBody?.uuid;
+    const keyId =
+      typeof rawKeyId === 'string' || typeof rawKeyId === 'number' ? String(rawKeyId) : undefined;
 
     // 3. End the temporary session; the key is all Run4fun keeps.
     await post('/api/auth/logout', {}, sessionId).catch(() => undefined);
@@ -513,6 +520,8 @@ export async function signInToRoburforma(input: SignInInput): Promise<SignInResu
       message: 'Inloggad!',
       baseUrl: base,
       apiKey,
+      keyId,
+      keyName,
       expiresAt: typeof keyBody?.expires_at === 'string' ? keyBody.expires_at : undefined,
     };
   } catch (err: unknown) {
@@ -553,14 +562,30 @@ export async function fetchRoburformaBody(
   return { success: true, status: res.status, message: 'OK', data: parseRoburformaBody(res.data) };
 }
 
+/**
+ * Attempts to revoke the device's RoburformaAI API key on logout.
+ * Returns true if the server revoked it (or reports 404 already gone).
+ */
+export async function revokeRoburformaKey(
+  config: RoburformaCredentials & { keyId?: string }
+): Promise<boolean> {
+  const path = config.keyId
+    ? `/api/v1/external/keys/${encodeURIComponent(config.keyId)}`
+    : '/api/v1/external/keys/self';
+  const res = await request<unknown>(config, path, { method: 'DELETE' });
+  return res.success || res.status === 404;
+}
+
 export async function logWorkoutToRoburforma(
   config: RoburformaCredentials,
   workout: Workout
 ): Promise<RoburformaResult> {
   const payload = buildActivityPayload(workout);
+  const headers = { 'Idempotency-Key': workout.id };
   let res = await request<unknown>(config, '/api/v1/external/activities', {
     method: 'POST',
     body: payload,
+    headers,
   });
   // A server that does not know the `source` field yet may reject it as invalid; the
   // workout matters more than its label, so log it again without the field.
@@ -569,6 +594,7 @@ export async function logWorkoutToRoburforma(
     res = await request<unknown>(config, '/api/v1/external/activities', {
       method: 'POST',
       body: withoutSource,
+      headers,
     });
   }
   return {

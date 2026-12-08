@@ -35,7 +35,10 @@ async function call(
     if (method === 'DELETE' && res.status === 404) return 'ok';
     // Invalid, expired or read-only RoburformaAI key: wait until the user signs in again.
     if (res.status === 401 || res.status === 403) return 'unauthorized';
-    return 'retry';
+    if (res.status === 408 || res.status === 429 || res.status >= 500) return 'retry';
+    // Permanent client errors (400, 404 on PUT, 409, 413, 422, …): retrying will never succeed.
+    console.warn(`Run4fun API rejected ${method} ${path} with HTTP ${res.status}`);
+    return 'rejected';
   } catch {
     return 'retry';
   } finally {

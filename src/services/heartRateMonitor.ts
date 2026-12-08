@@ -50,7 +50,6 @@ export async function connectHeartRateStrap(
 ): Promise<() => void> {
   const ble = getManager();
   await ble.connectToDevice(deviceId, { timeout: CONNECT_TIMEOUT_MS });
-  await ble.discoverAllServicesAndCharacteristicsForDevice(deviceId);
 
   let closed = false;
   const subs: Subscription[] = [];
@@ -59,27 +58,41 @@ export async function connectHeartRateStrap(
     closed = true;
     subs.forEach((s) => s.remove());
   };
-
-  subs.push(
-    ble.onDeviceDisconnected(deviceId, () => {
-      if (closed) return;
-      close();
-      handlers.onDisconnected();
-    }),
-    ble.monitorCharacteristicForDevice(
-      deviceId,
-      HEART_RATE_SERVICE_UUID,
-      HEART_RATE_MEASUREMENT_UUID,
-      (error, characteristic) => {
-        if (error || !characteristic?.value) return;
-        const bpm = parseHeartRateMeasurement(base64ToBytes(characteristic.value));
-        if (bpm !== null) handlers.onHeartRate(bpm);
-      }
-    )
-  );
-
-  return () => {
+  const disconnect = () => {
     close();
     ble.cancelDeviceConnection(deviceId).catch(() => undefined);
   };
+
+  try {
+    // Register disconnect listener immediately after connect, before discovery.
+    subs.push(
+      ble.onDeviceDisconnected(deviceId, () => {
+        if (closed) return;
+        close();
+        handlers.onDisconnected();
+      })
+    );
+    await ble.discoverAllServicesAndCharacteristicsForDevice(deviceId);
+    subs.push(
+      ble.monitorCharacteristicForDevice(
+        deviceId,
+        HEART_RATE_SERVICE_UUID,
+        HEART_RATE_MEASUREMENT_UUID,
+        (error, characteristic) => {
+          if (error || !characteristic?.value) return;
+          const bpm = parseHeartRateMeasurement(base64ToBytes(characteristic.value));
+          if (bpm !== null) handlers.onHeartRate(bpm);
+        }
+      )
+    );
+    // Catch a drop that occurred between connectToDevice and onDeviceDisconnected.
+    if (!(await ble.isDeviceConnected(deviceId))) {
+      throw new Error('Pulsbandet kopplades från under anslutningen.');
+    }
+  } catch (err) {
+    disconnect();
+    throw err;
+  }
+
+  return disconnect;
 }

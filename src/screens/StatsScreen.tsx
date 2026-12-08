@@ -120,7 +120,7 @@ export function StatsScreen({ workouts }: StatsScreenProps) {
       <View style={styles.card}>
         <Text style={styles.sectionTitle}>Fördelning per aktivitet</Text>
         {(['run', 'trail', 'walk', 'cycle'] as ActivityType[]).map((type) => {
-          const meta = ACTIVITY_META[type];
+          const meta = ACTIVITY_META[type] ?? ACTIVITY_META.run;
           const item = stats.byActivity[type];
           const pct =
             stats.totalDistanceKm > 0

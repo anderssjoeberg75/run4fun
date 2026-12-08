@@ -6,7 +6,7 @@ import {
   heartRateSupported,
   requestBluetoothPermissions,
 } from '../services/heartRateMonitor';
-import { clearHeartRate, recordHeartRate } from '../utils/heartRate';
+import { clearHeartRate, getLatestHeartRate, recordHeartRate } from '../utils/heartRate';
 
 /** How long to wait before trying to reach the strap again (not worn, out of range, BT off). */
 const RETRY_MS = 5_000;
@@ -41,6 +41,16 @@ export function useHeartRateMonitor(device: HeartRateDevice | null): HeartRateSt
     let cancelled = false;
     let disconnect: (() => void) | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    // Clear stale live BPM if the strap stops sending pulses without disconnecting.
+    const staleTimer = setInterval(() => {
+      if (getLatestHeartRate() === null) {
+        setTagged((prev) =>
+          prev.deviceId === deviceId && prev.state.bpm !== null
+            ? { deviceId, state: { ...prev.state, bpm: null } }
+            : prev
+        );
+      }
+    }, 1_000);
 
     const dropped = (problem: string | null) => {
       clearHeartRate();
@@ -98,6 +108,7 @@ export function useHeartRateMonitor(device: HeartRateDevice | null): HeartRateSt
 
     return () => {
       cancelled = true;
+      clearInterval(staleTimer);
       if (retryTimer) clearTimeout(retryTimer);
       disconnect?.();
       clearHeartRate();

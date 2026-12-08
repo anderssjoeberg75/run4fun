@@ -7,6 +7,7 @@ import {
   logWorkoutToRoburforma,
   normalizeRoburformaUrl,
   parsePlannedSessions,
+  revokeRoburformaKey,
   signInToRoburforma,
 } from './roburforma';
 import { Workout } from '../types/workout';
@@ -169,13 +170,15 @@ describe('signInToRoburforma', () => {
   it('logs in, mints a read/write API key, logs out and never returns the password', async () => {
     const calls = mockFetch([
       { status: 200, body: { status: 'success' }, headers: { 'set-cookie': 'healthchat_session=sess1; HttpOnly' } },
-      { status: 200, body: { api_key: 'hck_new', expires_at: '2027-11-29T10:00:00' } },
+      { status: 200, body: { api_key: 'hck_new', id: 'key_42', expires_at: '2027-11-29T10:00:00' } },
       { status: 200, body: {} },
     ]);
     try {
       const res = await signInToRoburforma({ baseUrl: '', email: 'a@b.se', password: 'pw' });
       assert.equal(res.success, true);
       assert.equal(res.apiKey, 'hck_new');
+      assert.equal(res.keyId, 'key_42');
+      assert.match(res.keyName ?? '', /^Run4fun – \d{4}-\d{2}-\d{2}$/);
       assert.equal(res.expiresAt, '2027-11-29T10:00:00');
       assert.deepEqual(
         calls.map((c) => c.url),
@@ -190,6 +193,7 @@ describe('signInToRoburforma', () => {
       assert.equal(headers.Authorization, 'Bearer sess1');
       const body = JSON.parse(String(calls[1].init.body));
       assert.deepEqual(body.scopes, ['read', 'write']);
+      assert.equal(body.expires_in_days, 90);
       assert.equal(body.current_password, 'pw');
     } finally {
       globalThis.fetch = realFetch;
@@ -298,6 +302,57 @@ describe('logWorkoutToRoburforma', () => {
       const res = await logWorkoutToRoburforma(config, workout);
       assert.equal(res.success, false);
       assert.equal(bodies.length, 1);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+});
+
+describe('revokeRoburformaKey (#36)', () => {
+  const realFetch = globalThis.fetch;
+
+  it('calls DELETE /api/v1/external/keys/{keyId} with the Bearer key and returns true on 204/404', async () => {
+    const calls: { url: string; method: string; auth: string }[] = [];
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      const headers = init.headers as Record<string, string>;
+      calls.push({ url, method: init.method ?? 'GET', auth: headers.Authorization });
+      return new Response(null, { status: calls.length === 1 ? 204 : 404 });
+    }) as typeof fetch;
+    try {
+      assert.equal(
+        await revokeRoburformaKey({ baseUrl: '', apiKey: 'hck_1', keyId: 'key_42' }),
+        true
+      );
+      assert.equal(
+        await revokeRoburformaKey({ baseUrl: '', apiKey: 'hck_1' }),
+        true
+      );
+      assert.deepEqual(calls, [
+        {
+          url: 'https://app.roburformaai.app/api/v1/external/keys/key_42',
+          method: 'DELETE',
+          auth: 'Bearer hck_1',
+        },
+        {
+          url: 'https://app.roburformaai.app/api/v1/external/keys/self',
+          method: 'DELETE',
+          auth: 'Bearer hck_1',
+        },
+      ]);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it('returns false on network or server errors without throwing', async () => {
+    globalThis.fetch = (async () => {
+      throw new Error('offline');
+    }) as typeof fetch;
+    try {
+      assert.equal(
+        await revokeRoburformaKey({ baseUrl: '', apiKey: 'hck_1', keyId: 'key_42' }),
+        false
+      );
     } finally {
       globalThis.fetch = realFetch;
     }

@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -7,7 +7,7 @@ import { Workout } from './src/types/workout';
 import { Palette } from './src/theme';
 import { SettingsProvider, useSettings, useTheme } from './src/context/SettingsContext';
 import { loadRoburformaAccount, localWorkoutRepository } from './src/storage/workoutRepository';
-import { logWorkoutToRoburforma } from './src/services/roburforma';
+import { buildWorkoutFromSnapshot, clearSnapshot, loadSnapshot } from './src/storage/activeWorkout';
 import { syncRoburformaProfile } from './src/services/roburformaProfileSync';
 import { calculatePaceSecondsPerKm, calculateSpeedKmh, estimateCalories } from './src/utils/geo';
 import { effectiveStrideLength, strideLength } from './src/utils/stride';
@@ -24,6 +24,7 @@ import { useHeartRateMonitor } from './src/hooks/useHeartRateMonitor';
 import { useCadence } from './src/hooks/useCadence';
 import { useEngoGlasses } from './src/hooks/useEngoGlasses';
 import { useRun4funSync } from './src/hooks/useRun4funSync';
+import { useRoburformaAutoLog } from './src/hooks/useRoburformaAutoLog';
 import { PlannedSession } from './src/services/roburforma';
 import { GlassesMetrics } from './src/utils/activelook';
 import { summarizeHeartRate } from './src/utils/heartRate';
@@ -42,24 +43,6 @@ const TABS: {
   { key: 'profile', label: 'Profil', icon: 'person-outline', activeIcon: 'person' },
   { key: 'settings', label: 'Inställningar', icon: 'settings-outline', activeIcon: 'settings' },
 ];
-
-/** Sends a workout to RoburformaAI if the user is signed in. Returns the result message. */
-async function logToRoburforma(
-  workout: Workout,
-  { onlyIfAutoLog }: { onlyIfAutoLog: boolean }
-): Promise<{ success: boolean; message: string; updated?: Workout | null }> {
-  const account = await loadRoburformaAccount();
-  if (!account) {
-    return { success: false, message: 'Logga in på RoburformaAI under Inställningar först.' };
-  }
-  if (onlyIfAutoLog && !account.autoLog) return { success: false, message: 'Automatisk loggning är av.' };
-  const res = await logWorkoutToRoburforma(account, workout);
-  if (!res.success) return res;
-  const updated = await localWorkoutRepository.patch(workout.id, {
-    roburformaSyncedAt: new Date().toISOString(),
-  });
-  return { ...res, updated };
-}
 
 export default function App() {
   return (
@@ -135,6 +118,7 @@ function AppContent() {
     const loaded = await localWorkoutRepository.getAll();
     setWorkouts(loaded);
   }, []);
+  const roburformaAutoLog = useRoburformaAutoLog(reloadWorkouts);
 
   // Weight, age, pulse and heart rate zones come from RoburformaAI when signed in.
   useEffect(() => {
@@ -155,28 +139,70 @@ function AppContent() {
     };
   }, []);
 
-  /** Saves locally and returns as soon as the workout is safe; logging continues in the background. */
+  /** Saves locally and returns as soon as the workout is safe; logging continues via the retry queue. */
   const handleWorkoutComplete = useCallback(
     async (workout: Workout) => {
       await localWorkoutRepository.save(workout);
       await reloadWorkouts();
-      logToRoburforma(workout, { onlyIfAutoLog: true })
-        .then((res) => (res.success ? reloadWorkouts() : undefined))
-        .catch((err: unknown) => {
-          console.warn('RoburformaAI logging failed:', err);
-        });
+      roburformaAutoLog.queueWorkout(workout.id).catch((err: unknown) => {
+        console.warn('RoburformaAI logging failed:', err);
+      });
     },
-    [reloadWorkouts]
+    [reloadWorkouts, roburformaAutoLog]
   );
+
+  // Offer to recover an unfinished workout if the app was killed or crashed mid-run.
+  const checkedSnapshotRef = useRef(false);
+  useEffect(() => {
+    if (!workoutsLoaded || checkedSnapshotRef.current) return;
+    checkedSnapshotRef.current = true;
+    loadSnapshot()
+      .then((snapshot) => {
+        if (!snapshot) return;
+        Alert.alert(
+          'Oavslutat pass hittades',
+          'Ett pass pågick när appen stängdes. Vill du fortsätta, spara eller slänga passet?',
+          [
+            {
+              text: 'Släng',
+              style: 'destructive',
+              onPress: () => {
+                clearSnapshot().catch(() => undefined);
+              },
+            },
+            {
+              text: 'Spara',
+              onPress: () => {
+                const built = buildWorkoutFromSnapshot(snapshot, {
+                  weightKg: settings.weightKg,
+                  strideLengthM: stride.strideLengthM,
+                });
+                clearSnapshot().catch(() => undefined);
+                if (built) {
+                  handleWorkoutComplete(built).catch(() => undefined);
+                }
+              },
+            },
+            {
+              text: 'Fortsätt',
+              onPress: () => {
+                setActiveTab('track');
+                tracker.restore(snapshot).catch(() => undefined);
+              },
+            },
+          ]
+        );
+      })
+      .catch(() => undefined);
+  }, [handleWorkoutComplete, settings.weightKg, stride.strideLengthM, tracker, workoutsLoaded]);
 
   const handleLogToRoburforma = useCallback(
     async (workout: Workout): Promise<{ success: boolean; message: string }> => {
-      const res = await logToRoburforma(workout, { onlyIfAutoLog: false });
+      const res = await roburformaAutoLog.logWorkoutNow(workout);
       if (res.updated) setSelectedWorkout(res.updated);
-      if (res.success) await reloadWorkouts();
       return res;
     },
-    [reloadWorkouts]
+    [roburformaAutoLog]
   );
 
   const handleDeleteWorkout = useCallback(
@@ -295,6 +321,9 @@ function AppContent() {
           onDelete={handleDeleteWorkout}
           onLogToRoburforma={handleLogToRoburforma}
           onUpdate={handleUpdateWorkout}
+          pendingRoburformaLog={
+            selectedWorkout ? roburformaAutoLog.pendingIds.includes(selectedWorkout.id) : false
+          }
         />
       </SafeAreaView>
     </SafeAreaProvider>

@@ -65,6 +65,10 @@ export interface RoburformaAccount {
   baseUrl: string;
   /** Personal API key (hck_...) minted at login. Stored in SecureStore only. */
   apiKey: string;
+  /** Server-side key identifier returned at login, used to revoke the key on logout. */
+  keyId?: string;
+  /** Display name given to the key in RoburformaAI so the user can recognize this device. */
+  keyName?: string;
   /** ISO timestamp when the key expires and the user must sign in again. */
   expiresAt?: string;
   /** Log finished workouts back to RoburformaAI. */

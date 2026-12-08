@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppSettings, RoburformaAccount, Workout } from '../types/workout';
+import { normalizeWorkout } from '../services/backup';
 import {
   calculateElevationGain,
   calculatePaceSecondsPerKm,
@@ -44,7 +45,12 @@ async function readWorkouts(): Promise<Workout[]> {
   const raw = await AsyncStorage.getItem(KEYS.WORKOUTS);
   if (!raw) return [];
   try {
-    return sortNewestFirst(JSON.parse(raw) as Workout[]);
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const valid = parsed
+      .map(normalizeWorkout)
+      .filter((w): w is Workout => w !== null);
+    return sortNewestFirst(valid);
   } catch {
     return [];
   }
@@ -253,6 +259,8 @@ export async function loadRoburformaAccount(): Promise<RoburformaAccount | null>
     return {
       email: stored.email,
       baseUrl: stored.baseUrl,
+      keyId: stored.keyId,
+      keyName: stored.keyName,
       expiresAt: stored.expiresAt,
       autoLog: stored.autoLog ?? true,
       apiKey,

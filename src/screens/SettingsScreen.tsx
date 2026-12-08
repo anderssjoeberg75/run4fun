@@ -229,6 +229,9 @@ export function SettingsScreen({
               : sync.lastSyncedAt
                 ? `Run4fun-servern: allt sparat ${new Date(sync.lastSyncedAt).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' })}.`
                 : 'Run4fun-servern: passen sparas där när du är inloggad på RoburformaAI.'}
+            {sync.rejected > 0
+              ? ` (${sync.rejected} pass kunde inte sparas på servern.)`
+              : ''}
           </Text>
         )}
         <View style={styles.buttonRow}>

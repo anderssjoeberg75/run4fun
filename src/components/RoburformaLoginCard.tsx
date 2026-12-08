@@ -19,7 +19,11 @@ import {
   saveRoburformaAccount,
   updateRoburformaAccount,
 } from '../storage/workoutRepository';
-import { DEFAULT_ROBURFORMA_URL, signInToRoburforma } from '../services/roburforma';
+import {
+  DEFAULT_ROBURFORMA_URL,
+  revokeRoburformaKey,
+  signInToRoburforma,
+} from '../services/roburforma';
 
 /**
  * Sign in to RoburformaAI with e-mail and password. The password is only used to
@@ -70,6 +74,8 @@ export function RoburformaLoginCard() {
         email: email.trim(),
         baseUrl: res.baseUrl,
         apiKey: res.apiKey,
+        keyId: res.keyId,
+        keyName: res.keyName,
         expiresAt: res.expiresAt,
         autoLog: true,
       };
@@ -90,8 +96,16 @@ export function RoburformaLoginCard() {
         text: 'Logga ut',
         style: 'destructive',
         onPress: async () => {
+          const current = account;
+          const revoked = current ? await revokeRoburformaKey(current).catch(() => false) : true;
           await clearRoburformaAccount();
           setAccount(null);
+          if (!revoked) {
+            Alert.alert(
+              'Utloggad lokalt',
+              `Nyckeln kunde inte återkallas automatiskt. Ta bort "${current?.keyName ?? 'Run4fun'}" under API-nycklar i RoburformaAI.`
+            );
+          }
         },
       },
     ]);

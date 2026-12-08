@@ -37,6 +37,12 @@ import {
   paceFromCadence,
   strideLength,
 } from '../utils/stride';
+import {
+  ActiveWorkoutSnapshot,
+  appendPointsToSnapshot,
+  clearSnapshot,
+  saveSnapshot,
+} from '../storage/activeWorkout';
 
 export type TrackingStatus = 'idle' | 'tracking' | 'paused';
 
@@ -77,12 +83,15 @@ export interface TrackerState {
   start: () => Promise<void>;
   pause: () => void;
   resume: () => Promise<void>;
+  restore: (snapshot: ActiveWorkoutSnapshot) => Promise<void>;
   stopAndBuildWorkout: () => Workout | null;
   discard: () => void;
 }
 
 const LOCATION_TASK = 'run4fun-workout-location';
 const SUPPORTS_BACKGROUND = Platform.OS !== 'web';
+/** How often the active workout is checkpointed to AsyncStorage while tracking. */
+const SNAPSHOT_INTERVAL_MS = 12_000;
 
 function toGeoPoint(loc: Location.LocationObject): GeoPoint {
   return {
@@ -96,14 +105,23 @@ function toGeoPoint(loc: Location.LocationObject): GeoPoint {
 }
 
 // Background location updates are delivered to a task that must be defined at module
-// scope. It forwards points to whichever tracker is currently recording.
+// scope. It forwards points to whichever tracker is currently recording, or appends
+// them directly to the persisted snapshot if the JS UI context was killed by the OS.
 let backgroundListener: ((points: GeoPoint[]) => void) | null = null;
 if (SUPPORTS_BACKGROUND) {
   TaskManager.defineTask<{ locations: Location.LocationObject[] }>(
     LOCATION_TASK,
     async ({ data, error }) => {
       if (error || !data?.locations) return;
-      backgroundListener?.(data.locations.map(toGeoPoint));
+      const points = data.locations.map(toGeoPoint);
+      if (backgroundListener) {
+        backgroundListener(points);
+        return;
+      }
+      const hasActive = await appendPointsToSnapshot(points);
+      if (!hasActive) {
+        await Location.stopLocationUpdatesAsync(LOCATION_TASK).catch(() => undefined);
+      }
     }
   );
 }
@@ -144,12 +162,40 @@ export function useLocationTracker({
   const lastFixRef = useRef<GeoPoint | null>(null);
   const weightKgRef = useRef<number>(weightKg);
   const treadmillRef = useRef<boolean>(treadmill);
+  const routeRef = useRef<GeoPoint[]>([]);
+  const lastSnapshotAtRef = useRef<number>(0);
 
   useEffect(() => {
     autoPauseRef.current = autoPause;
     weightKgRef.current = weightKg;
     treadmillRef.current = treadmill;
   }, [autoPause, weightKg, treadmill]);
+
+  useEffect(() => {
+    routeRef.current = route;
+  }, [route]);
+
+  const writeCheckpoint = useCallback(
+    (nextStatus: 'tracking' | 'paused', force = false) => {
+      const now = Date.now();
+      if (!force && now - lastSnapshotAtRef.current < SNAPSHOT_INTERVAL_MS) return;
+      if (startedAtRef.current === null) return;
+      lastSnapshotAtRef.current = now;
+      const running = runningSinceRef.current;
+      const activeMs = activeMsRef.current + (running !== null ? now - running : 0);
+      saveSnapshot({
+        startedAt: startedAtRef.current,
+        activeMs,
+        runningSince: nextStatus === 'tracking' ? now : null,
+        status: nextStatus,
+        activityType,
+        treadmill: treadmillRef.current,
+        steps: getStepCount(),
+        route: routeRef.current,
+      }).catch(() => undefined);
+    },
+    [activityType]
+  );
 
   const currentActiveMs = useCallback(() => {
     const running = runningSinceRef.current;
@@ -425,8 +471,10 @@ export function useLocationTracker({
 
     if (!(await beginRecordingStreams())) {
       setStatus('idle');
+      return;
     }
-  }, [beginRecordingStreams, simulationMode, treadmill]);
+    writeCheckpoint('tracking', true);
+  }, [beginRecordingStreams, simulationMode, treadmill, writeCheckpoint]);
 
   const pause = useCallback(() => {
     stopWatchers();
@@ -434,7 +482,8 @@ export function useLocationTracker({
     setAutoPaused(false);
     tick();
     setStatus('paused');
-  }, [stopWatchers, tick]);
+    writeCheckpoint('paused', true);
+  }, [stopWatchers, tick, writeCheckpoint]);
 
   const resume = useCallback(async () => {
     newSegmentRef.current = true;
@@ -442,8 +491,49 @@ export function useLocationTracker({
     setStatus('tracking');
     if (!(await beginRecordingStreams())) {
       setStatus('paused');
+      return;
     }
-  }, [beginRecordingStreams]);
+    writeCheckpoint('tracking', true);
+  }, [beginRecordingStreams, writeCheckpoint]);
+
+  const restore = useCallback(
+    async (snapshot: ActiveWorkoutSnapshot) => {
+      stopWatchers();
+      startedAtRef.current = snapshot.startedAt;
+      activeMsRef.current = snapshot.activeMs;
+      runningSinceRef.current = null;
+      // Start a new segment so any time spent while the app was closed is not counted as movement.
+      newSegmentRef.current = true;
+      resetAutoPause();
+      resetStepCount();
+      if (snapshot.steps > 0) addSteps(snapshot.steps);
+      setActivityType(snapshot.activityType);
+      setTreadmill(snapshot.treadmill);
+      treadmillRef.current = snapshot.treadmill;
+      setSteps(snapshot.steps);
+      setRoute(snapshot.route);
+      routeRef.current = snapshot.route;
+      if (snapshot.route.length > 0) {
+        setCurrentLocation(snapshot.route[snapshot.route.length - 1]);
+      }
+      setElapsedSeconds(Math.floor(snapshot.activeMs / 1000));
+      if (snapshot.status === 'paused') {
+        setStatus('paused');
+        return;
+      }
+      setStatus('tracking');
+      if (!(await beginRecordingStreams())) {
+        setStatus('paused');
+      }
+    },
+    [beginRecordingStreams, stopWatchers]
+  );
+
+  // Periodically checkpoint active workouts so an OS kill or crash does not lose the run.
+  useEffect(() => {
+    if (status === 'idle') return;
+    writeCheckpoint(status, false);
+  }, [elapsedSeconds, status, writeCheckpoint]);
 
   const discard = useCallback(() => {
     stopWatchers();
@@ -452,12 +542,15 @@ export function useLocationTracker({
     activeMsRef.current = 0;
     newSegmentRef.current = false;
     autoPausedRef.current = false;
+    lastSnapshotAtRef.current = 0;
     setAutoPaused(false);
     setStatus('idle');
     setRoute([]);
+    routeRef.current = [];
     setElapsedSeconds(0);
     resetStepCount();
     setSteps(0);
+    clearSnapshot().catch(() => undefined);
   }, [stopWatchers]);
 
   const stopAndBuildWorkout = useCallback((): Workout | null => {
@@ -544,6 +637,7 @@ export function useLocationTracker({
     start,
     pause,
     resume,
+    restore,
     stopAndBuildWorkout,
     discard,
   };

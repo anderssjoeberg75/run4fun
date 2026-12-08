@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
-import * as Speech from 'expo-speech';
 import { AppSettings } from '../types/workout';
 import { TrackerState } from './useLocationTracker';
 import { getStepProgress, PlannedSession } from '../services/roburforma';
+import { say } from '../utils/speech';
 
 function minutesText(seconds: number): string {
   if (seconds < 60) return `${seconds} sekunder`;
@@ -39,7 +39,6 @@ export function usePlannedSessionCoach(
           const step = session.steps[progress.index];
           return `${step.title}, ${minutesText(step.durationSeconds)}.${step.cue ? ` ${step.cue}` : ''}`;
         })();
-    Speech.stop();
-    Speech.speak(message, { language: 'sv-SE', rate: 1.0 });
+    say(message);
   }, [status, elapsedSeconds, session, settings.voiceCoach]);
 }

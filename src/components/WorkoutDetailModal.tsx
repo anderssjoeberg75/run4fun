@@ -4,7 +4,6 @@ import {
   Modal,
   Pressable,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -14,7 +13,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { ACTIVITY_META, Workout } from '../types/workout';
 import { Palette } from '../theme';
 import { useSettings, useTheme } from '../context/SettingsContext';
-import { calculateSplits, formatDuration, formatPace, workoutToGpx } from '../utils/geo';
+import { calculateSplits, formatDuration, formatPace } from '../utils/geo';
+import { shareGpx } from '../services/gpxExport';
 import {
   formatDistance,
   formatPaceForUnit,
@@ -35,6 +35,8 @@ interface WorkoutDetailModalProps {
   onDelete: (id: string) => void;
   onLogToRoburforma: (workout: Workout) => Promise<{ success: boolean; message: string }>;
   onUpdate: (workout: Workout, edits: WorkoutEdits) => Promise<void>;
+  /** True when the workout is queued for automatic RoburformaAI logging (e.g. finished offline). */
+  pendingRoburformaLog?: boolean;
 }
 
 export function WorkoutDetailModal({
@@ -43,6 +45,7 @@ export function WorkoutDetailModal({
   onDelete,
   onLogToRoburforma,
   onUpdate,
+  pendingRoburformaLog = false,
 }: WorkoutDetailModalProps) {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
@@ -54,12 +57,13 @@ export function WorkoutDetailModal({
 
   const splits = useMemo(() => {
     if (!workout) return [];
-    return units === 'km' ? workout.splits : calculateSplits(workout.route, METERS_PER_UNIT[units]);
+    const existing = Array.isArray(workout.splits) ? workout.splits : [];
+    return units === 'km' ? existing : calculateSplits(workout.route, METERS_PER_UNIT[units]);
   }, [workout, units]);
 
   if (!workout) return null;
 
-  const meta = ACTIVITY_META[workout.activityType];
+  const meta = ACTIVITY_META[workout.activityType] ?? ACTIVITY_META.run;
   const dateLabel = new Date(workout.startedAt).toLocaleString('sv-SE', {
     weekday: 'short',
     day: 'numeric',
@@ -107,11 +111,7 @@ export function WorkoutDetailModal({
 
   const handleShareGpx = async () => {
     try {
-      const gpx = workoutToGpx(workout);
-      await Share.share({
-        title: `${workout.title}.gpx`,
-        message: gpx,
-      });
+      await shareGpx(workout);
     } catch {
       Alert.alert('Kunde inte dela', 'GPX-export misslyckades.');
     }
@@ -322,7 +322,9 @@ export function WorkoutDetailModal({
                   ? 'Skickar…'
                   : workout.roburformaSyncedAt
                     ? 'Loggat i RoburformaAI ✓'
-                    : 'Logga i RoburformaAI'}
+                    : pendingRoburformaLog
+                      ? 'Väntar på att loggas i RoburformaAI'
+                      : 'Logga i RoburformaAI'}
               </Text>
             </Pressable>
 

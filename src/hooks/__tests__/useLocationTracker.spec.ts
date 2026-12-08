@@ -1,12 +1,29 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, renderHook } from '@testing-library/react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Location from 'expo-location';
 import { useLocationTracker } from '../useLocationTracker';
 import { addSteps, recordCadence } from '../../utils/cadence';
+import { ACTIVE_WORKOUT_KEY, loadSnapshot } from '../../storage/activeWorkout';
 
 type FixCallback = (loc: Location.LocationObject) => void;
 let emitFix: FixCallback | null = null;
 
+jest.mock('@react-native-async-storage/async-storage', () => {
+  const store = new Map<string, string>();
+  return {
+    __esModule: true,
+    default: {
+      getItem: jest.fn(async (k: string) => store.get(k) ?? null),
+      setItem: jest.fn(async (k: string, v: string) => {
+        store.set(k, v);
+      }),
+      removeItem: jest.fn(async (k: string) => {
+        store.delete(k);
+      }),
+    },
+  };
+});
 jest.mock('expo-task-manager', () => ({ defineTask: jest.fn() }));
 jest.mock('expo-location', () => ({
   Accuracy: { Balanced: 3, BestForNavigation: 6 },
@@ -53,6 +70,7 @@ async function advance(ms: number) {
 beforeEach(() => {
   jest.useFakeTimers();
   emitFix = null;
+  AsyncStorage.removeItem(ACTIVE_WORKOUT_KEY);
 });
 
 afterEach(() => {
@@ -219,5 +237,36 @@ describe('useLocationTracker', () => {
     } else {
       expect(workout!.strideLengthM).toBeNull();
     }
+  });
+
+  it('persists a snapshot while tracking, clears it on finish, and restores elapsed time and distance (#40)', async () => {
+    const { result } = await renderHook(() => useLocationTracker());
+    await act(() => result.current.setSimulationMode(true));
+    await act(async () => {
+      await result.current.start();
+    });
+    await advance(15_000);
+
+    const saved = await loadSnapshot();
+    expect(saved).not.toBeNull();
+    expect(saved!.activeMs).toBeGreaterThanOrEqual(12_000);
+    expect(saved!.route.length).toBeGreaterThan(5);
+
+    // Finish clears the snapshot
+    await act(() => {
+      result.current.stopAndBuildWorkout();
+    });
+    expect(await loadSnapshot()).toBeNull();
+
+    // Restoring the saved snapshot recovers route, distance and elapsed seconds
+    const { result: restored } = await renderHook(() => useLocationTracker());
+    await act(() => restored.current.setSimulationMode(true));
+    await act(async () => {
+      await restored.current.restore({ ...saved!, status: 'paused' });
+    });
+    expect(restored.current.status).toBe('paused');
+    expect(restored.current.elapsedSeconds).toBe(Math.floor(saved!.activeMs / 1000));
+    expect(restored.current.route.length).toBe(saved!.route.length);
+    expect(restored.current.distanceMeters).toBeGreaterThan(20);
   });
 });

@@ -62,7 +62,7 @@ export function HistoryScreen({
           </View>
         }
         renderItem={({ item }) => {
-          const meta = ACTIVITY_META[item.activityType];
+          const meta = ACTIVITY_META[item.activityType] ?? ACTIVITY_META.run;
           const dateStr = new Date(item.startedAt).toLocaleDateString('sv-SE', {
             day: 'numeric',
             month: 'short',

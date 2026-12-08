@@ -6,7 +6,12 @@ export type SyncJob =
   | { kind: 'deleteWorkout'; id: string }
   | { kind: 'settings' };
 
-export type SendResult = 'ok' | 'unauthorized' | 'retry';
+export type SendResult = 'ok' | 'unauthorized' | 'retry' | 'rejected';
+
+export interface FlushResult {
+  remaining: SyncJob[];
+  rejected: SyncJob[];
+}
 
 const sameTarget = (a: SyncJob, b: SyncJob) =>
   a.kind === 'settings' || b.kind === 'settings'
@@ -19,13 +24,16 @@ export function enqueue(queue: SyncJob[], job: SyncJob): SyncJob[] {
 }
 
 /**
- * Sends jobs in order and returns the ones still waiting. Stops at the first job that should be
- * retried later (no network, server down) or when the RoburformaAI key is rejected.
+ * Sends jobs in order and returns the ones still waiting plus any permanently rejected jobs.
+ * Stops at the first job that should be retried later (no network, server down) or when the
+ * RoburformaAI key is rejected. A permanently rejected job (e.g. 400/413/422) is skipped so
+ * it never blocks subsequent workouts or settings.
  */
 export async function flushQueue(
   queue: SyncJob[],
   send: (job: SyncJob) => Promise<SendResult>
-): Promise<SyncJob[]> {
+): Promise<FlushResult> {
+  const rejected: SyncJob[] = [];
   for (let i = 0; i < queue.length; i++) {
     let result: SendResult;
     try {
@@ -33,22 +41,29 @@ export async function flushQueue(
     } catch {
       result = 'retry';
     }
-    if (result !== 'ok') return queue.slice(i);
+    if (result === 'rejected') {
+      rejected.push(queue[i]);
+      continue;
+    }
+    if (result !== 'ok') return { remaining: queue.slice(i), rejected };
   }
-  return [];
+  return { remaining: [], rejected };
 }
 
-/** Changes whenever the workout is saved again or edited in the app. */
+/**
+ * Changes whenever any workout metadata/metric is edited or updated.
+ * Covers all fields except the bulky `route` array, which is represented by its
+ * length and last timestamp. Keys are sorted for deterministic output.
+ */
 export function workoutSignature(w: Workout): string {
-  return JSON.stringify([
-    w.endedAt,
-    w.title,
-    w.activityType,
-    w.notes ?? null,
-    w.caloriesEstimate,
-    w.roburformaSyncedAt ?? null,
-    w.route.length,
-  ]);
+  const { route, ...rest } = w;
+  const sorted: Record<string, unknown> = {};
+  for (const key of Object.keys(rest).sort()) {
+    const val = (rest as Record<string, unknown>)[key];
+    if (val !== undefined) sorted[key] = val;
+  }
+  const last = route[route.length - 1];
+  return JSON.stringify([sorted, route.length, last?.timestamp ?? null]);
 }
 
 /** Demo workouts from "Exempelpass" stay on the phone. */
@@ -67,11 +82,15 @@ export function queueForNewAccount(workouts: Workout[]): SyncJob[] {
 /**
  * Jobs that bring the server up to date with the phone, given what was last synced. Until the
  * local list has loaded nothing is queued, so an empty list on startup never deletes anything.
+ * Workouts whose current signature was previously rejected by the server are skipped until edited.
  */
 export function diffWorkouts(
   synced: Record<string, string>,
   workouts: Workout[],
-  { loaded }: { loaded: boolean } = { loaded: true }
+  {
+    loaded = true,
+    rejected = {},
+  }: { loaded?: boolean; rejected?: Record<string, string> } = {}
 ): SyncJob[] {
   if (!loaded) return [];
   const jobs: SyncJob[] = [];
@@ -79,7 +98,10 @@ export function diffWorkouts(
   for (const w of workouts) {
     if (isDemo(w.id)) continue;
     present.add(w.id);
-    if (synced[w.id] !== workoutSignature(w)) jobs.push({ kind: 'workout', id: w.id });
+    const sig = workoutSignature(w);
+    if (synced[w.id] !== sig && rejected[w.id] !== sig) {
+      jobs.push({ kind: 'workout', id: w.id });
+    }
   }
   for (const id of Object.keys(synced)) {
     if (!present.has(id)) jobs.push({ kind: 'deleteWorkout', id });
